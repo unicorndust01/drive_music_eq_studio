@@ -1918,6 +1918,14 @@
     let analyser = null;
     let masterGain = null;
     let sourceCreated = false;
+    let iosBufferSource = null;
+    let iosAudioBuffer = null;
+    let iosStartOffset = 0;
+    let iosStartTime = 0;
+    let iosTimer = null;
+    const isIOSOrSafari = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) ||
+      /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
 
     const fxState = {
       xBassEnabled: false,
@@ -1932,44 +1940,35 @@
       compThresh: -18,
       compRatio: 4
     };
-
-    function createImpulseResponse(context, durationSeconds, decayRate) {
-      const rate = context.sampleRate;
-      const length = Math.max(1, Math.floor(rate * durationSeconds));
-      const impulse = context.createBuffer(2, length, rate);
-      for (let ch = 0; ch < 2; ch++) {
-        const data = impulse.getChannelData(ch);
-        for (let i = 0; i < length; i++) {
-          const env = Math.pow(1 - i / length, decayRate);
-          data[i] = (Math.random() * 2 - 1) * env;
-        }
-      }
-      return impulse;
-    }
-
+// ... existing code ... -->
     function initAudioGraph() {
       if (audioCtx) return;
+
       try {
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
         audioCtx = new AudioContextClass();
 
         // Evitar que el sistema operativo suspenda el AudioContext al apagar la pantalla
         audioCtx.onstatechange = () => {
-          if (audioCtx && (audioCtx.state === "suspended" || audioCtx.state === "interrupted") && !audioEl.paused) {
+          if (audioCtx && (audioCtx.state === "suspended" || audioCtx.state === "interrupted") && (!audioEl.paused || iosBufferSource)) {
             audioCtx.resume().catch(() => {});
           }
         };
 
         if (!sourceCreated) {
-          const source = audioCtx.createMediaElementSource(audioEl);
+          // En escritorio/Android conectamos <audio>; en iOS/Safari conectamos AudioBufferSourceNode directamente a preampGain
+          let entryNode = null;
+          if (!isIOSOrSafari) {
+            entryNode = audioCtx.createMediaElementSource(audioEl);
+          }
 
-          // Pre-Amp automático (Auto-Headroom) para evitar saturación y bombeo en masters comerciales
           preampGain = audioCtx.createGain();
           preampGain.gain.value = 1.0;
-          source.connect(preampGain);
+          if (entryNode) {
+            entryNode.connect(preampGain);
+          }
 
           let prevNode = preampGain;
-
           filters = FREQUENCIES.map((freq, idx) => {
             const filter = audioCtx.createBiquadFilter();
             filter.frequency.value = freq;
@@ -1977,161 +1976,144 @@
             if (idx === 0) filter.type = "lowshelf";
             else if (idx === FREQUENCIES.length - 1) filter.type = "highshelf";
             else filter.type = "peaking";
-
             prevNode.connect(filter);
             prevNode = filter;
             return filter;
           });
 
-          // X-Bass (Sub-bass shelf)
           xBassFilter = audioCtx.createBiquadFilter();
           xBassFilter.type = "lowshelf";
           xBassFilter.frequency.value = fxState.xBassFreq;
           xBassFilter.gain.value = fxState.xBassEnabled ? fxState.xBassGain : 0;
           prevNode.connect(xBassFilter);
 
-          // X-Wide (Amplitud estéreo Mid/Side)
           const splitter = audioCtx.createChannelSplitter(2);
           const merger = audioCtx.createChannelMerger(2);
           const midSum = audioCtx.createGain();
           const sideDiff = audioCtx.createGain();
-          const invertR = audioCtx.createGain();
+          const sideInvert = audioCtx.createGain();
           wideSideGain = audioCtx.createGain();
-          const invertSide = audioCtx.createGain();
-
           midSum.gain.value = 0.5;
           sideDiff.gain.value = 0.5;
-          invertR.gain.value = -1;
-          wideSideGain.gain.value = fxState.xWideEnabled ? fxState.xWideAmount * 0.7 : 0;
-          invertSide.gain.value = -1;
+          sideInvert.gain.value = -1;
+          wideSideGain.gain.value = fxState.xWideEnabled ? 1 + fxState.xWideAmount * 1.4 : 1;
 
           xBassFilter.connect(splitter);
           splitter.connect(midSum, 0);
           splitter.connect(midSum, 1);
           splitter.connect(sideDiff, 0);
-          splitter.connect(invertR, 1);
-          invertR.connect(sideDiff);
-
+          splitter.connect(sideInvert, 1);
+          sideInvert.connect(sideDiff);
           sideDiff.connect(wideSideGain);
+
+          const rightSideInvert = audioCtx.createGain();
+          rightSideInvert.gain.value = -1;
+          wideSideGain.connect(rightSideInvert);
+
           midSum.connect(merger, 0, 0);
           wideSideGain.connect(merger, 0, 0);
           midSum.connect(merger, 0, 1);
-          wideSideGain.connect(invertSide);
-          invertSide.connect(merger, 0, 1);
+          rightSideInvert.connect(merger, 0, 1);
 
-          // Reverb / Sala
-          const reverbOutput = audioCtx.createGain();
           convolverNode = audioCtx.createConvolver();
-          convolverNode.buffer = createImpulseResponse(audioCtx, fxState.reverbDecay, 2.5);
+          convolverNode.buffer = createImpulseResponse(audioCtx, fxState.reverbDecay, 2.4);
           reverbWetGain = audioCtx.createGain();
           reverbWetGain.gain.value = fxState.reverbEnabled ? fxState.reverbMix : 0;
 
-          merger.connect(reverbOutput);
+          const reverbBus = audioCtx.createGain();
+          merger.connect(reverbBus);
           merger.connect(convolverNode);
           convolverNode.connect(reverbWetGain);
-          reverbWetGain.connect(reverbOutput);
+          reverbWetGain.connect(reverbBus);
 
-          // Compressor / AGC musical (knee suave y tiempos naturales para evitar pumping)
-          const compInput = audioCtx.createGain();
-          const compOutput = audioCtx.createGain();
-          compBypassGain = audioCtx.createGain();
-          compWetGain = audioCtx.createGain();
           compNode = audioCtx.createDynamicsCompressor();
           compNode.threshold.value = fxState.compThresh;
-          compNode.knee.value = 18;
           compNode.ratio.value = fxState.compRatio;
-          compNode.attack.value = 0.025;
-          compNode.release.value = 0.28;
+          compNode.knee.value = 12;
+          compNode.attack.value = 0.008;
+          compNode.release.value = 0.18;
 
-          reverbOutput.connect(compInput);
-          compInput.connect(compBypassGain);
+          compBypassGain = audioCtx.createGain();
+          compWetGain = audioCtx.createGain();
           compBypassGain.gain.value = fxState.compEnabled ? 0 : 1;
-          compBypassGain.connect(compOutput);
-
-          compInput.connect(compNode);
-          compNode.connect(compWetGain);
           compWetGain.gain.value = fxState.compEnabled ? 1 : 0;
-          compWetGain.connect(compOutput);
 
-          // Limitador transparente de seguridad (-0.8 dBFS) para evitar clipping digital sin bombeo
+          const postCompBus = audioCtx.createGain();
+          reverbBus.connect(compBypassGain);
+          compBypassGain.connect(postCompBus);
+          reverbBus.connect(compNode);
+          compNode.connect(compWetGain);
+          compWetGain.connect(postCompBus);
+
           safetyLimiter = audioCtx.createDynamicsCompressor();
-          safetyLimiter.threshold.value = -0.8;
-          safetyLimiter.knee.value = 6;
-          safetyLimiter.ratio.value = 12;
-          safetyLimiter.attack.value = 0.005;
-          safetyLimiter.release.value = 0.12;
+          safetyLimiter.threshold.value = -1.2;
+          safetyLimiter.knee.value = 3;
+          safetyLimiter.ratio.value = 20;
+          safetyLimiter.attack.value = 0.002;
+          safetyLimiter.release.value = 0.08;
 
           masterGain = audioCtx.createGain();
-          masterGain.gain.value = parseFloat(volumeSlider.value);
+          masterGain.gain.value = isIOSOrSafari ? parseFloat(volumeSlider.value) : 1.0;
 
           analyser = audioCtx.createAnalyser();
           analyser.fftSize = 256;
-          analyser.smoothingTimeConstant = 0.84;
+          analyser.smoothingTimeConstant = 0.82;
 
-          compOutput.connect(safetyLimiter);
+          postCompBus.connect(safetyLimiter);
           safetyLimiter.connect(masterGain);
           masterGain.connect(analyser);
           analyser.connect(audioCtx.destination);
           sourceCreated = true;
+
+          // Re-aplicar bandas del EQ que el usuario ya hubiera movido antes de iniciar el audio
+          bandSliders.forEach((sl, idx) => {
+            if (filters[idx]) filters[idx].gain.value = parseFloat(sl.value) || 0;
+          });
           updateAutoHeadroom();
         }
       } catch (err) {
-        console.error(err);
+        console.error("Error inicializando Web Audio API:", err);
       }
     }
 
-    // Calcula el margen dinámico (Auto-Headroom) según el refuerzo positivo del EQ y X-Bass
+    function createImpulseResponse(ctxAudio, duration = 1.8, decay = 2.4) {
+      const rate = ctxAudio.sampleRate;
+      const length = Math.max(1, Math.floor(rate * duration));
+      const impulse = ctxAudio.createBuffer(2, length, rate);
+      for (let ch = 0; ch < 2; ch++) {
+        const channelData = impulse.getChannelData(ch);
+        for (let i = 0; i < length; i++) {
+          channelData[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay);
+        }
+      }
+      return impulse;
+    }
+
     function updateAutoHeadroom() {
-      if (!preampGain || !audioCtx) return;
+      if (!preampGain) return;
       let maxPositiveDb = 0;
-      bandSliders.forEach((s) => {
-        const val = parseFloat(s.value) || 0;
-        if (val > maxPositiveDb) maxPositiveDb = val;
+      bandSliders.forEach((sl) => {
+        const v = parseFloat(sl.value) || 0;
+        if (v > maxPositiveDb) maxPositiveDb = v;
       });
-      const xBassBoostDb = fxState.xBassEnabled ? fxState.xBassGain * 0.75 : 0;
-      const totalBoostDb = Math.max(maxPositiveDb * 0.72, xBassBoostDb);
-      const attenuationDb = -Math.min(10, totalBoostDb);
-      const targetLinearGain = Math.pow(10, attenuationDb / 20);
-      preampGain.gain.setTargetAtTime(targetLinearGain, audioCtx.currentTime, 0.03);
+      if (fxState.xBassEnabled && fxState.xBassGain > 0) {
+        maxPositiveDb += fxState.xBassGain * 0.45;
+      }
+      const trimDb = maxPositiveDb > 1.5 ? -Math.min(10, (maxPositiveDb - 1.5) * 0.55) : 0;
+      preampGain.gain.setTargetAtTime(Math.pow(10, trimDb / 20), audioCtx.currentTime, 0.03);
     }
 
-    function syncFxNodes() {
-      if (!audioCtx) return;
-      if (xBassFilter) {
-        xBassFilter.frequency.value = fxState.xBassFreq;
-        xBassFilter.gain.value = fxState.xBassEnabled ? fxState.xBassGain : 0;
-      }
-      if (wideSideGain) {
-        wideSideGain.gain.value = fxState.xWideEnabled ? fxState.xWideAmount * 0.7 : 0;
-      }
-      if (reverbWetGain) {
-        reverbWetGain.gain.value = fxState.reverbEnabled ? fxState.reverbMix : 0;
-      }
-      if (convolverNode) {
-        convolverNode.buffer = createImpulseResponse(audioCtx, fxState.reverbDecay, 2.5);
-      }
-      if (compNode) {
-        compNode.threshold.value = fxState.compThresh;
-        compNode.ratio.value = fxState.compRatio;
-      }
-      if (compBypassGain && compWetGain) {
-        compBypassGain.gain.value = fxState.compEnabled ? 0 : 1;
-        compWetGain.gain.value = fxState.compEnabled ? 1 : 0;
-      }
-      updateAutoHeadroom();
-    }
-
-    // Construir 10 bandas EQ
+    // Construir controles deslizantes verticales del ecualizador
     const eqContainer = document.getElementById("eqBandsContainer");
     const bandSliders = [];
     const bandLabels = [];
 
     FREQUENCIES.forEach((freq, i) => {
-      const col = document.createElement("div");
-      col.className = "eq-col";
+      const bandDiv = document.createElement("div");
+      bandDiv.className = "band";
 
       const dbLabel = document.createElement("span");
-      dbLabel.className = "eq-db";
+      dbLabel.className = "db-val";
       dbLabel.textContent = "0dB";
 
       const slider = document.createElement("input");
@@ -2142,333 +2124,281 @@
       slider.value = "0";
       slider.setAttribute("aria-label", `Banda ${freq} Hz`);
 
-      const hzLabel = document.createElement("span");
-      hzLabel.className = "eq-hz";
-      hzLabel.textContent = freq >= 1000 ? `${freq / 1000}k` : `${freq}`;
+      const freqLabel = document.createElement("span");
+      freqLabel.textContent = freq >= 1000 ? `${freq / 1000}k` : `${freq}Hz`;
 
       slider.addEventListener("input", () => {
         initAudioGraph();
         const val = parseFloat(slider.value);
         dbLabel.textContent = `${val > 0 ? "+" : ""}${val}dB`;
-        if (filters[i]) filters[i].gain.value = val;
-        updateAutoHeadroom();
+        if (filters[i]) {
+          filters[i].gain.value = val;
+        }
         document.getElementById("activePresetBadge").textContent = "EQ: Custom";
+        updateAutoHeadroom();
         saveSessionState();
       });
 
-      col.append(dbLabel, slider, hzLabel);
-      eqContainer.appendChild(col);
+      bandDiv.append(dbLabel, slider, freqLabel);
+      eqContainer.appendChild(bandDiv);
       bandSliders.push(slider);
       bandLabels.push(dbLabel);
     });
 
-    function applyEqValues(values, labelText) {
+    function applyEqValues(values, badgeLabel = "Flat") {
       values.forEach((val, i) => {
+        if (!bandSliders[i]) return;
         bandSliders[i].value = val;
         bandLabels[i].textContent = `${val > 0 ? "+" : ""}${val}dB`;
-        if (filters[i]) filters[i].gain.value = val;
+        if (filters[i]) {
+          filters[i].gain.value = val;
+        }
       });
+      document.getElementById("activePresetBadge").textContent = `EQ: ${badgeLabel}`;
       updateAutoHeadroom();
-      if (labelText) {
-        document.getElementById("activePresetBadge").textContent = `EQ: ${labelText}`;
-      }
-      saveSessionState();
     }
 
     document.getElementById("presetSelect").addEventListener("change", (e) => {
       initAudioGraph();
       const label = e.target.options[e.target.selectedIndex].text.replace(/^Aparato:\s*|^Género:\s*/i, "");
       applyEqValues(PRESETS[e.target.value] || PRESETS.flat, label);
+      setStatus(`EQ: ${label}`);
+      saveSessionState();
     });
 
     document.getElementById("btnResetEq").addEventListener("click", () => {
       document.getElementById("presetSelect").value = "flat";
       applyEqValues(PRESETS.flat, "Flat");
+      setStatus("EQ restablecido");
+      saveSessionState();
     });
 
-    // Controles FX Suite
+    // Controles de Pro Sound FX Suite
     const toggleXBassBtn = document.getElementById("toggleXBass");
     const sliderXBassGain = document.getElementById("sliderXBassGain");
     const sliderXBassFreq = document.getElementById("sliderXBassFreq");
+    const toggleXWideBtn = document.getElementById("toggleXWide");
+    const sliderXWide = document.getElementById("sliderXWide");
+    const toggleReverbBtn = document.getElementById("toggleReverb");
+    const sliderReverbMix = document.getElementById("sliderReverbMix");
+    const sliderReverbDecay = document.getElementById("sliderReverbDecay");
+    const toggleCompBtn = document.getElementById("toggleComp");
+    const sliderCompThresh = document.getElementById("sliderCompThresh");
+    const sliderCompRatio = document.getElementById("sliderCompRatio");
+    const sliderSpeed = document.getElementById("sliderSpeed");
 
     toggleXBassBtn.addEventListener("click", () => {
       initAudioGraph();
       fxState.xBassEnabled = !fxState.xBassEnabled;
       toggleXBassBtn.textContent = fxState.xBassEnabled ? "ON" : "OFF";
       toggleXBassBtn.classList.toggle("on", fxState.xBassEnabled);
-      syncFxNodes();
+      if (xBassFilter) xBassFilter.gain.value = fxState.xBassEnabled ? fxState.xBassGain : 0;
+      updateAutoHeadroom();
       saveSessionState();
     });
 
     sliderXBassGain.addEventListener("input", () => {
+      initAudioGraph();
       fxState.xBassGain = parseFloat(sliderXBassGain.value);
       document.getElementById("valXBassGain").textContent = `+${fxState.xBassGain.toFixed(1)} dB`;
-      syncFxNodes();
+      if (xBassFilter && fxState.xBassEnabled) xBassFilter.gain.value = fxState.xBassGain;
+      updateAutoHeadroom();
       saveSessionState();
     });
 
     sliderXBassFreq.addEventListener("input", () => {
-      fxState.xBassFreq = parseInt(sliderXBassFreq.value, 10);
+      initAudioGraph();
+      fxState.xBassFreq = parseFloat(sliderXBassFreq.value);
       document.getElementById("valXBassFreq").textContent = `${fxState.xBassFreq} Hz`;
-      syncFxNodes();
+      if (xBassFilter) xBassFilter.frequency.value = fxState.xBassFreq;
       saveSessionState();
     });
-
-    const toggleXWideBtn = document.getElementById("toggleXWide");
-    const sliderXWide = document.getElementById("sliderXWide");
 
     toggleXWideBtn.addEventListener("click", () => {
       initAudioGraph();
       fxState.xWideEnabled = !fxState.xWideEnabled;
       toggleXWideBtn.textContent = fxState.xWideEnabled ? "ON" : "OFF";
       toggleXWideBtn.classList.toggle("on", fxState.xWideEnabled);
-      syncFxNodes();
+      if (wideSideGain) wideSideGain.gain.value = fxState.xWideEnabled ? 1 + fxState.xWideAmount * 1.4 : 1;
       saveSessionState();
     });
 
     sliderXWide.addEventListener("input", () => {
+      initAudioGraph();
       const pct = parseInt(sliderXWide.value, 10);
       fxState.xWideAmount = pct / 100;
       document.getElementById("valXWide").textContent = `${pct}%`;
-      syncFxNodes();
+      if (wideSideGain && fxState.xWideEnabled) wideSideGain.gain.value = 1 + fxState.xWideAmount * 1.4;
       saveSessionState();
     });
-
-    const toggleReverbBtn = document.getElementById("toggleReverb");
-    const sliderReverbMix = document.getElementById("sliderReverbMix");
-    const sliderReverbDecay = document.getElementById("sliderReverbDecay");
 
     toggleReverbBtn.addEventListener("click", () => {
       initAudioGraph();
       fxState.reverbEnabled = !fxState.reverbEnabled;
       toggleReverbBtn.textContent = fxState.reverbEnabled ? "ON" : "OFF";
       toggleReverbBtn.classList.toggle("on", fxState.reverbEnabled);
-      syncFxNodes();
+      if (reverbWetGain) reverbWetGain.gain.value = fxState.reverbEnabled ? fxState.reverbMix : 0;
       saveSessionState();
     });
 
     sliderReverbMix.addEventListener("input", () => {
+      initAudioGraph();
       const pct = parseInt(sliderReverbMix.value, 10);
       fxState.reverbMix = pct / 100;
       document.getElementById("valReverbMix").textContent = `${pct}%`;
-      syncFxNodes();
+      if (reverbWetGain && fxState.reverbEnabled) reverbWetGain.gain.value = fxState.reverbMix;
       saveSessionState();
     });
 
     sliderReverbDecay.addEventListener("input", () => {
+      initAudioGraph();
       fxState.reverbDecay = parseFloat(sliderReverbDecay.value);
       document.getElementById("valReverbDecay").textContent = `${fxState.reverbDecay.toFixed(1)} s`;
-      syncFxNodes();
+      if (convolverNode && audioCtx) {
+        convolverNode.buffer = createImpulseResponse(audioCtx, fxState.reverbDecay, 2.4);
+      }
       saveSessionState();
     });
-
-    const toggleCompBtn = document.getElementById("toggleComp");
-    const sliderCompThresh = document.getElementById("sliderCompThresh");
-    const sliderCompRatio = document.getElementById("sliderCompRatio");
 
     toggleCompBtn.addEventListener("click", () => {
       initAudioGraph();
       fxState.compEnabled = !fxState.compEnabled;
       toggleCompBtn.textContent = fxState.compEnabled ? "ON" : "OFF";
       toggleCompBtn.classList.toggle("on", fxState.compEnabled);
-      syncFxNodes();
+      if (compBypassGain && compWetGain) {
+        compBypassGain.gain.value = fxState.compEnabled ? 0 : 1;
+        compWetGain.gain.value = fxState.compEnabled ? 1 : 0;
+      }
       saveSessionState();
     });
 
     sliderCompThresh.addEventListener("input", () => {
+      initAudioGraph();
       fxState.compThresh = parseFloat(sliderCompThresh.value);
       document.getElementById("valCompThresh").textContent = `${fxState.compThresh} dB`;
-      syncFxNodes();
+      if (compNode) compNode.threshold.value = fxState.compThresh;
       saveSessionState();
     });
 
     sliderCompRatio.addEventListener("input", () => {
+      initAudioGraph();
       fxState.compRatio = parseFloat(sliderCompRatio.value);
       document.getElementById("valCompRatio").textContent = `${fxState.compRatio.toFixed(1)}:1`;
-      syncFxNodes();
+      if (compNode) compNode.ratio.value = fxState.compRatio;
       saveSessionState();
     });
 
-    const sliderSpeed = document.getElementById("sliderSpeed");
-    const btnResetSpeed = document.getElementById("btnResetSpeed");
-
     function setPlaybackSpeed(rate, persist = true) {
-      const clamped = Math.min(1.5, Math.max(0.5, rate));
-      audioEl.playbackRate = clamped;
-      sliderSpeed.value = clamped;
+      const clamped = Math.max(0.5, Math.min(1.5, rate || 1.0));
+      sliderSpeed.value = clamped.toFixed(2);
       document.getElementById("valSpeed").textContent = `${clamped.toFixed(2)}x`;
-      btnResetSpeed.textContent = `${clamped.toFixed(2)}x`;
+      audioEl.playbackRate = clamped;
+      if (iosBufferSource) {
+        iosBufferSource.playbackRate.value = clamped;
+      }
+      syncMediaSessionPosition();
       if (persist) saveSessionState();
     }
 
     sliderSpeed.addEventListener("input", () => setPlaybackSpeed(parseFloat(sliderSpeed.value)));
-    btnResetSpeed.addEventListener("click", () => setPlaybackSpeed(1.0));
+    document.getElementById("btnResetSpeed").addEventListener("click", () => setPlaybackSpeed(1.0));
 
     document.getElementById("btnResetAllFx").addEventListener("click", () => {
       fxState.xBassEnabled = false;
-      fxState.xBassGain = 6;
-      fxState.xBassFreq = 95;
       fxState.xWideEnabled = false;
-      fxState.xWideAmount = 0.5;
       fxState.reverbEnabled = false;
-      fxState.reverbMix = 0.25;
-      fxState.reverbDecay = 1.8;
       fxState.compEnabled = false;
-      fxState.compThresh = -18;
-      fxState.compRatio = 4;
-
       toggleXBassBtn.textContent = "OFF";
       toggleXBassBtn.classList.remove("on");
-      sliderXBassGain.value = 6;
-      sliderXBassFreq.value = 95;
-      document.getElementById("valXBassGain").textContent = "+6.0 dB";
-      document.getElementById("valXBassFreq").textContent = "95 Hz";
-
       toggleXWideBtn.textContent = "OFF";
       toggleXWideBtn.classList.remove("on");
-      sliderXWide.value = 50;
-      document.getElementById("valXWide").textContent = "50%";
-
       toggleReverbBtn.textContent = "OFF";
       toggleReverbBtn.classList.remove("on");
-      sliderReverbMix.value = 25;
-      sliderReverbDecay.value = 1.8;
-      document.getElementById("valReverbMix").textContent = "25%";
-      document.getElementById("valReverbDecay").textContent = "1.8 s";
-
       toggleCompBtn.textContent = "OFF";
       toggleCompBtn.classList.remove("on");
-      sliderCompThresh.value = -18;
-      sliderCompRatio.value = 4;
-      document.getElementById("valCompThresh").textContent = "-18 dB";
-      document.getElementById("valCompRatio").textContent = "4.0:1";
-
-      setPlaybackSpeed(1.0);
-      syncFxNodes();
+      if (xBassFilter) xBassFilter.gain.value = 0;
+      if (wideSideGain) wideSideGain.gain.value = 1;
+      if (reverbWetGain) reverbWetGain.gain.value = 0;
+      if (compBypassGain && compWetGain) {
+        compBypassGain.gain.value = 1;
+        compWetGain.gain.value = 0;
+      }
+      setPlaybackSpeed(1.0, false);
+      updateAutoHeadroom();
       saveSessionState();
+      setStatus("FX restablecidos");
     });
 
-    // --- Visualizador Moderno: Anillo Radial de Energía + Ondas Aurora Fluidas ---
+    // --- Visualizador Aurora & Espectro en Tiempo Real ---
     let visualPhase = 0;
     function drawVisualizer() {
       requestAnimationFrame(drawVisualizer);
-      const w = canvasWrapper.clientWidth || 340;
-      const h = canvasWrapper.clientHeight || 215;
-      const cx = w / 2;
-      const cy = h / 2 + 4;
-      visualPhase += 0.025;
+      const width = canvasWrapper.clientWidth || 320;
+      const height = canvasWrapper.clientHeight || 215;
 
-      ctx.clearRect(0, 0, w, h);
+      ctx.clearRect(0, 0, width, height);
+      visualPhase += 0.035;
 
-      let bassEnergy = 0;
-      let midEnergy = 0;
-      let highEnergy = 0;
+      let energy = 0.08;
       let dataArray = null;
 
       if (analyser) {
-        const bufferLength = analyser.frequencyBinCount;
-        dataArray = new Uint8Array(bufferLength);
+        dataArray = new Uint8Array(analyser.frequencyBinCount);
         analyser.getByteFrequencyData(dataArray);
-
-        for (let i = 0; i < 10; i++) bassEnergy += dataArray[i];
-        bassEnergy = (bassEnergy / (10 * 255));
-
-        for (let i = 10; i < 45; i++) midEnergy += dataArray[i];
-        midEnergy = (midEnergy / (35 * 255));
-
-        for (let i = 45; i < 95; i++) highEnergy += dataArray[i];
-        highEnergy = (highEnergy / (50 * 255));
+        let sum = 0;
+        for (let i = 0; i < 36; i++) sum += dataArray[i];
+        energy = Math.max(0.06, sum / (36 * 255));
       }
 
-      // Halo ambiental pulsante según los subgraves
-      const pulseRadius = 56 + bassEnergy * 38;
-      const ambientGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, pulseRadius * 1.45);
-      ambientGrad.addColorStop(0, `rgba(232, 121, 249, ${0.22 + bassEnergy * 0.32})`);
-      ambientGrad.addColorStop(0.55, `rgba(56, 189, 248, ${0.12 + midEnergy * 0.2})`);
-      ambientGrad.addColorStop(1, "rgba(17, 14, 29, 0)");
-      ctx.fillStyle = ambientGrad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, pulseRadius * 1.45, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Dos ondas aurora fluidas cruzando el fondo
-      const waveConfigs = [
-        { amp: 14 + bassEnergy * 26, freq: 0.018, speed: 1.2, color: "rgba(192, 132, 252, 0.35)" },
-        { amp: 10 + highEnergy * 22, freq: 0.026, speed: -1.6, color: "rgba(56, 189, 248, 0.32)" }
-      ];
-
-      waveConfigs.forEach((cfg) => {
+      // Ondas aurora suaves
+      for (let w = 0; w < 2; w++) {
         ctx.beginPath();
-        for (let x = 0; x <= w; x += 6) {
-          const y = cy + Math.sin(x * cfg.freq + visualPhase * cfg.speed) * cfg.amp * Math.sin((x / w) * Math.PI);
+        const amp = (14 + energy * 42) * (w === 0 ? 1 : -0.75);
+        for (let x = 0; x <= width; x += 6) {
+          const normX = x / width;
+          const envelope = Math.sin(normX * Math.PI);
+          const y = height * 0.5 + Math.sin(normX * 6 + visualPhase + w * 1.4) * amp * envelope;
           if (x === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
-        ctx.strokeStyle = cfg.color;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = w === 0 ? "rgba(232, 121, 249, 0.55)" : "rgba(56, 189, 248, 0.5)";
+        ctx.lineWidth = 2.2;
         ctx.stroke();
-      });
-
-      // Anillo radial orgánico de 72 puntos
-      const points = 72;
-      const baseR = 44 + bassEnergy * 14;
-      ctx.beginPath();
-      for (let i = 0; i <= points; i++) {
-        const idx = i % points;
-        const angle = (idx / points) * Math.PI * 2 - Math.PI / 2;
-        const binIdx = Math.floor((idx / points) * 80);
-        const val = dataArray ? (dataArray[binIdx] / 255) : (0.06 + 0.04 * Math.sin(angle * 3 + visualPhase));
-        const r = baseR + val * 28;
-        const px = cx + Math.cos(angle) * r;
-        const py = cy + Math.sin(angle) * r;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
       }
-      ctx.closePath();
 
-      const ringGrad = ctx.createLinearGradient(cx - 70, cy - 70, cx + 70, cy + 70);
-      ringGrad.addColorStop(0, "#e9d5ff");
-      ringGrad.addColorStop(0.5, "#e879f9");
+      // Anillo central reactivo
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      const baseR = 32 + energy * 24;
+      const ringGrad = ctx.createLinearGradient(cx - baseR, cy - baseR, cx + baseR, cy + baseR);
+      ringGrad.addColorStop(0, "#e879f9");
       ringGrad.addColorStop(1, "#38bdf8");
-      ctx.strokeStyle = ringGrad;
-      ctx.lineWidth = 2.6;
-      ctx.stroke();
 
-      // Núcleo central limpio con icono de audio
       ctx.beginPath();
-      ctx.arc(cx, cy, 34 + bassEnergy * 6, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(17, 14, 29, 0.88)";
-      ctx.fill();
-      ctx.strokeStyle = "rgba(233, 213, 255, 0.25)";
-      ctx.lineWidth = 1.2;
+      ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
+      ctx.strokeStyle = ringGrad;
+      ctx.lineWidth = 3;
       ctx.stroke();
 
-      // Tres barras minimalistas animadas en el centro del núcleo
-      const coreBars = [
-        0.35 + bassEnergy * 0.65,
-        0.45 + midEnergy * 0.55,
-        0.3 + highEnergy * 0.7
-      ];
-      coreBars.forEach((level, idx) => {
-        const bh = 8 + level * 16;
-        const bx = cx - 9 + idx * 7;
-        ctx.fillStyle = idx === 1 ? "#e879f9" : "#38bdf8";
-        ctx.beginPath();
-        if (ctx.roundRect) {
-          ctx.roundRect(bx, cy - bh / 2, 4, bh, 2);
-        } else {
-          ctx.rect(bx, cy - bh / 2, 4, bh);
-        }
-        ctx.fill();
-      });
+      // Barras centrales internas
+      const bars = 9;
+      const spacing = 4;
+      const barW = 3;
+      const startX = cx - ((bars * barW + (bars - 1) * spacing) / 2);
+      for (let b = 0; b < bars; b++) {
+        const binVal = dataArray ? dataArray[b * 3 + 2] / 255 : 0.25 + 0.15 * Math.sin(visualPhase * 2 + b);
+        const h = Math.max(6, binVal * 28);
+        ctx.fillStyle = b % 2 === 0 ? "#e879f9" : "#38bdf8";
+        ctx.fillRect(startX + b * (barW + spacing), cy - h / 2, barW, h);
+      }
     }
 
-    // --- Google Drive OAuth 2.0 ---
+    // --- Integración con Google Drive OAuth 2.0 ---
     function startDriveLogin(silent = false) {
       const clientId = clientIdInput.value.trim() || DEFAULT_CLIENT_ID;
       if (!window.google || !google.accounts || !google.accounts.oauth2) {
         if (!silent) {
-          showToast("Cargando librería de Google Identity... intenta de nuevo en 1 segundo.");
+          showToast("La librería de Google Identity aún está cargando. Espera un segundo e intenta de nuevo.");
         }
         return;
       }
@@ -2480,31 +2410,27 @@
           hint: driveUserEmail || undefined,
           callback: async (tokenResponse) => {
             if (tokenResponse.error) {
-              if (silent) {
-                setStatus("Sesión expirada");
-                return;
+              if (!silent) {
+                setStatus("Error OAuth");
+                showToast(`No se pudo iniciar sesión en Google (${tokenResponse.error}).`);
+              } else {
+                setStatus("Drive en caché");
               }
-              setStatus("Error OAuth");
-              showToast(`Error de autenticación (${tokenResponse.error}). Revisa que https://unicorndust01.github.io esté autorizado en Google Cloud Console.`);
               return;
             }
             driveAccessToken = tokenResponse.access_token;
             const expiresInSec = Number(tokenResponse.expires_in) || 3500;
             driveTokenExpiry = Date.now() + expiresInSec * 1000;
-            setStatus("Drive Conectado");
+            setStatus("Drive conectado");
             saveSessionState();
-
-            if (silent && tracks.length > 0 && currentIndex >= 0) {
-              loadTrack(currentIndex, false);
-            } else {
-              await fetchDriveAudioFiles();
-            }
+            await fetchDriveAudioFiles();
           }
         });
-        tokenClient.requestAccessToken({ prompt: silent ? "" : (driveUserEmail ? "" : "select_account") });
+
+        tokenClient.requestAccessToken({ prompt: silent ? "" : "select_account" });
       } catch (err) {
         console.error(err);
-        if (!silent) showToast("No se pudo iniciar sesión en Google Drive.");
+        if (!silent) showToast("Error al iniciar sesión con Google Drive.");
       }
     }
 
@@ -2513,7 +2439,7 @@
     document.getElementById("btnTestDriveFromSettings").addEventListener("click", () => startDriveLogin(false));
 
     async function fetchDriveAudioFiles() {
-      setStatus("Sincronizando...");
+      setStatus("Cargando Drive...");
       try {
         let allFiles = [];
         let pageToken = "";
@@ -2533,22 +2459,21 @@
           pageToken = data.nextPageToken || "";
         } while (pageToken);
 
-        tracks = allFiles.map((f, i) => ({
+        tracks = allFiles.map((f) => ({
           uid: `drive_${f.id}`,
           source: "drive",
           id: f.id,
-          name: f.name,
           mimeType: f.mimeType || "audio/mpeg",
-          meta: f.size ? `${(f.size / (1024 * 1024)).toFixed(1)} MB` : "Drive",
+          name: f.name,
           originTag: "Google Drive",
-          gradient: THUMB_GRADIENTS[i % THUMB_GRADIENTS.length]
+          meta: f.size ? `${(f.size / (1024 * 1024)).toFixed(1)} MB` : "Drive"
         }));
 
         rebuildShuffleQueue(0);
         renderPlaylist();
         renderNextCards();
-        setStatus(`${tracks.length} pistas`);
         saveSessionState();
+        setStatus(`${tracks.length} pistas`);
 
         if (tracks.length > 0) {
           loadTrack(0, false);
@@ -2562,267 +2487,285 @@
       }
     }
 
-    // --- Carga Local ---
+    // --- Carga local (Carpeta completa o archivos sueltos) ---
     function handleLocalFiles(fileList) {
       const files = Array.from(fileList || []).filter(
         (f) => f.type.startsWith("audio/") || /\.(mp3|wav|flac|ogg|m4a|aac|opus)$/i.test(f.name)
       );
+
       if (!files.length) {
         showToast("No se encontraron archivos de audio compatibles.");
         return;
       }
 
-      tracks = files.map((file, i) => ({
-        uid: `local_${file.name}_${file.size}_${i}`,
+      tracks = files.map((file, idx) => ({
+        uid: `local_${file.name}_${file.size}_${idx}`,
         source: "local",
         file,
+        mimeType: file.type || "audio/mpeg",
         name: file.name,
-        meta: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
         originTag: "Archivo Local",
-        gradient: THUMB_GRADIENTS[i % THUMB_GRADIENTS.length]
+        meta: `${(file.size / (1024 * 1024)).toFixed(1)} MB`
       }));
 
       rebuildShuffleQueue(0);
       renderPlaylist();
       renderNextCards();
-      setStatus(`${tracks.length} pistas locales`);
+      setStatus(`${tracks.length} locales`);
       loadTrack(0, true);
     }
 
-    // En teléfonos móviles quitar webkitdirectory permite seleccionar múltiples canciones sin bloquear el selector
-    const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-    ["folderInput", "folderInputTop", "filesInput"].forEach((inputId) => {
-      const el = document.getElementById(inputId);
-      if (!el) return;
-      if (isMobileDevice && el.hasAttribute("webkitdirectory")) {
-        el.removeAttribute("webkitdirectory");
-      }
-      el.addEventListener("change", (e) => {
-        handleLocalFiles(e.target.files);
-        e.target.value = "";
-      });
-    });
+    // En teléfonos móviles quitar webkitdirectory para permitir seleccionar canciones
+    const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (isMobileDevice) {
+      document.getElementById("folderInput").removeAttribute("webkitdirectory");
+      document.getElementById("folderInputTop").removeAttribute("webkitdirectory");
+    }
 
-    // --- Reproducción con actualización inmediata en vivo y compatibilidad móvil / Safari ---
+    document.getElementById("folderInput").addEventListener("change", (e) => handleLocalFiles(e.target.files));
+    document.getElementById("folderInputTop").addEventListener("change", (e) => handleLocalFiles(e.target.files));
+    document.getElementById("filesInput").addEventListener("change", (e) => handleLocalFiles(e.target.files));
+
+    // --- Control de Reproducción (Escritorio + iOS Safari DSP nativo) ---
     const SILENT_WAV_DATA_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
-    const isSafariBrowser = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
 
     function updatePlayPauseIcons(isPlaying) {
       document.getElementById("iconPlay").style.display = isPlaying ? "none" : "block";
       document.getElementById("iconPause").style.display = isPlaying ? "block" : "none";
+      if ("mediaSession" in navigator) {
+        navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+      }
     }
 
-    // Desbloquea tanto AudioContext como la etiqueta <audio> en el mismo milisegundo del toque (vital en iOS Safari)
-    function unlockMobileAudio(primeElement = false) {
-      initAudioGraph();
-      if (audioCtx && audioCtx.state === "suspended") {
-        audioCtx.resume().catch(() => {});
+    function stopIOSBufferPlayback() {
+      if (iosTimer) {
+        clearInterval(iosTimer);
+        iosTimer = null;
       }
-      if (primeElement) {
+      if (iosBufferSource) {
         try {
-          audioEl.src = SILENT_WAV_DATA_URI;
-          const p = audioEl.play();
-          if (p && typeof p.then === "function") {
-            p.then(() => audioEl.pause()).catch(() => {});
-          }
+          iosBufferSource.onended = null;
+          iosBufferSource.stop();
+          iosBufferSource.disconnect();
         } catch (_) {}
+        iosBufferSource = null;
       }
     }
 
-    function getCachedDriveUrl(trackId) {
-      if (!driveBlobCache.has(trackId)) return null;
-      const url = driveBlobCache.get(trackId);
-      // Refrescar prioridad LRU en caché
-      driveBlobCache.delete(trackId);
-      driveBlobCache.set(trackId, url);
-      return url;
+    function startIOSBufferPlayback(offsetSec = 0) {
+      if (!audioCtx || !iosAudioBuffer || !preampGain) return;
+      stopIOSBufferPlayback();
+
+      const src = audioCtx.createBufferSource();
+      src.buffer = iosAudioBuffer;
+      src.playbackRate.value = parseFloat(sliderSpeed.value) || 1.0;
+      src.connect(preampGain);
+
+      const safeOffset = Math.max(0, Math.min(offsetSec, iosAudioBuffer.duration));
+      iosStartOffset = safeOffset;
+      iosStartTime = audioCtx.currentTime;
+      iosBufferSource = src;
+
+      src.onended = () => {
+        if (iosBufferSource !== src) return;
+        stopIOSBufferPlayback();
+        if (isRepeat) {
+          startIOSBufferPlayback(0);
+        } else {
+          loadTrack(getNextIndex(1), true, true);
+        }
+      };
+
+      src.start(0, safeOffset);
+      updatePlayPauseIcons(true);
+      setStatus("Reproduciendo (DSP)");
+
+      iosTimer = setInterval(() => {
+        if (!iosBufferSource || !iosAudioBuffer || !audioCtx) return;
+        const rate = parseFloat(sliderSpeed.value) || 1.0;
+        const elapsed = iosStartOffset + (audioCtx.currentTime - iosStartTime) * rate;
+        const dur = iosAudioBuffer.duration || 1;
+        const pct = Math.min(100, (elapsed / dur) * 100);
+        seekBar.value = pct;
+        updateScrubberFill(pct);
+        currentTimeEl.textContent = formatTime(Math.min(elapsed, dur));
+        durationTimeEl.textContent = formatTime(dur);
+      }, 250);
     }
 
-    function setCachedDriveUrl(trackId, url) {
-      if (driveBlobCache.has(trackId)) return;
-      if (driveBlobCache.size >= MAX_DRIVE_CACHE) {
-        const oldestKey = driveBlobCache.keys().next().value;
-        const oldestUrl = driveBlobCache.get(oldestKey);
-        if (oldestUrl) URL.revokeObjectURL(oldestUrl);
-        driveBlobCache.delete(oldestKey);
+    async function fetchTrackArrayBuffer(track, signal) {
+      if (track.source === "local") {
+        return await track.file.arrayBuffer();
       }
-      driveBlobCache.set(trackId, url);
-    }
-
-    async function fetchDriveTrackBlobUrl(track, signal) {
-      const cached = getCachedDriveUrl(track.id);
-      if (cached) return cached;
-
+      if (driveBlobCache.has(track.uid)) {
+        return driveBlobCache.get(track.uid).arrayBuffer;
+      }
       const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, {
         headers: { Authorization: `Bearer ${driveAccessToken}` },
         signal
       });
-      if (res.status === 401) {
-        const err = new Error("UNAUTHORIZED");
-        err.code = 401;
-        throw err;
-      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const arrayBuffer = await res.arrayBuffer();
-      const safeMime = (track.mimeType && track.mimeType !== "application/octet-stream")
-        ? track.mimeType
-        : "audio/mpeg";
-      const typedBlob = new Blob([arrayBuffer], { type: safeMime });
-      const blobUrl = URL.createObjectURL(typedBlob);
-      setCachedDriveUrl(track.id, blobUrl);
-      return blobUrl;
-    }
+      const safeType = (!track.mimeType || track.mimeType === "application/octet-stream") ? "audio/mpeg" : track.mimeType;
+      const blob = new Blob([arrayBuffer], { type: safeType });
+      const blobUrl = URL.createObjectURL(blob);
 
-    function prefetchUpcomingTrack() {
-      if (!driveAccessToken || Date.now() >= driveTokenExpiry - 20000) return;
-      const upcoming = peekUpcomingIndices(2);
-      upcoming.forEach((idx) => {
-        const nextTrack = tracks[idx];
-        if (!nextTrack || nextTrack.source !== "drive") return;
-        if (driveBlobCache.has(nextTrack.id)) return;
-        fetchDriveTrackBlobUrl(nextTrack).catch(() => {});
-      });
-    }
-
-    // Mantener activo el motor de audio si el teléfono o PC apaga la pantalla
-    document.addEventListener("visibilitychange", () => {
-      if (!audioEl.paused && audioCtx && audioCtx.state !== "running") {
-        audioCtx.resume().catch(() => {});
+      if (driveBlobCache.size >= MAX_DRIVE_CACHE) {
+        const oldestKey = driveBlobCache.keys().next().value;
+        const oldEntry = driveBlobCache.get(oldestKey);
+        if (oldEntry && oldEntry.blobUrl) URL.revokeObjectURL(oldEntry.blobUrl);
+        driveBlobCache.delete(oldestKey);
       }
-      if ("mediaSession" in navigator) {
+      driveBlobCache.set(track.uid, { blobUrl, arrayBuffer });
+      return arrayBuffer;
+    }
+
+    async function prefetchUpcomingTracks() {
+      const upcoming = peekUpcomingIndices(2);
+      for (const idx of upcoming) {
+        const t = tracks[idx];
+        if (!t || t.source !== "drive" || driveBlobCache.has(t.uid) || !driveAccessToken) continue;
         try {
-          navigator.mediaSession.playbackState = audioEl.paused ? "paused" : "playing";
+          await fetchTrackArrayBuffer(t);
         } catch (_) {}
       }
-    });
+    }
 
     async function loadTrack(index, autoPlay = true, isBackgroundTransition = false) {
       if (index < 0 || index >= tracks.length) return;
-
-      const track = tracks[index];
-      const isAlreadyCached = track.source === "local" || (track.source === "drive" && driveBlobCache.has(track.id));
-
-      // Desbloqueo inmediato dentro del gesto táctil (nunca usar silencio si es transición automática con pantalla apagada)
-      if (autoPlay && !isBackgroundTransition) {
-        unlockMobileAudio(!isAlreadyCached);
-      }
-
       const reqId = ++loadRequestToken;
+
       if (activeAbortController) {
         activeAbortController.abort();
-        activeAbortController = null;
       }
+      activeAbortController = new AbortController();
 
       currentIndex = index;
+      const track = tracks[index];
 
-      // Actualización visual inmediata antes de descargar/cargar audio
       currentTrackTitle.textContent = track.name;
       trackSourceLabel.textContent = `${track.originTag} · ${track.meta}`;
-      seekBar.value = 0;
-      updateScrubberFill(0);
-      currentTimeEl.textContent = "0:00";
-      durationTimeEl.textContent = "0:00";
-      setStatus(isAlreadyCached ? "Iniciando..." : "Descargando...");
+      setStatus("Cargando...");
       highlightActiveTrack();
       updateNowFavButton();
       renderNextCards();
-      updateMediaSession(track);
       saveSessionState();
 
-      if (!isBackgroundTransition) {
-        if (!audioEl.paused) {
+      initAudioGraph();
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+
+      stopIOSBufferPlayback();
+      iosAudioBuffer = null;
+
+      // Desbloqueo inmediato en el gesto del usuario para móviles
+      if (autoPlay && !isBackgroundTransition && !isIOSOrSafari) {
+        try {
+          audioEl.src = SILENT_WAV_DATA_URI;
+          await audioEl.play();
           audioEl.pause();
-        }
-        updatePlayPauseIcons(false);
+        } catch (_) {}
       }
 
       try {
-        if (track.source === "local") {
-          if (!track.cachedUrl) {
-            track.cachedUrl = URL.createObjectURL(track.file);
-          }
+        if (isIOSOrSafari) {
+          // En iOS/Safari decodificamos el ArrayBuffer directo al grafo Web Audio DSP para que el EQ y FX suenen reales
+          const arrBuf = await fetchTrackArrayBuffer(track, activeAbortController.signal);
           if (reqId !== loadRequestToken) return;
-          audioEl.src = track.cachedUrl;
-        } else if (track.source === "drive") {
-          if (!driveAccessToken || Date.now() >= driveTokenExpiry - 15000) {
-            setStatus("Renovando sesión...");
-            startDriveLogin(false);
-            return;
-          }
-          activeAbortController = new AbortController();
-          const blobUrl = await fetchDriveTrackBlobUrl(track, activeAbortController.signal);
+          iosAudioBuffer = await audioCtx.decodeAudioData(arrBuf.slice(0));
           if (reqId !== loadRequestToken) return;
-          audioEl.src = blobUrl;
-        }
+          durationTimeEl.textContent = formatTime(iosAudioBuffer.duration);
+          currentTimeEl.textContent = "0:00";
+          seekBar.value = 0;
+          updateScrubberFill(0);
+          updateMediaSession(track);
 
-        audioEl.playbackRate = parseFloat(sliderSpeed.value) || 1.0;
-
-        if (autoPlay) {
-          try {
-            if (audioCtx && audioCtx.state === "suspended") {
-              await audioCtx.resume();
-            }
-            await audioEl.play();
-            if (reqId !== loadRequestToken) return;
-            setStatus("Reproduciendo");
-            updatePlayPauseIcons(true);
-            if ("mediaSession" in navigator) {
-              try { navigator.mediaSession.playbackState = "playing"; } catch (_) {}
-            }
-            // Precargar las siguientes pistas en segundo plano para que Next/Shuffle y pantalla apagada no se corten
-            setTimeout(prefetchUpcomingTrack, 500);
-          } catch (playErr) {
-            if (reqId !== loadRequestToken) return;
-            setStatus("Toca ▶ para sonar");
+          if (autoPlay) {
+            if (audioCtx.state === "suspended") await audioCtx.resume();
+            startIOSBufferPlayback(0);
+          } else {
             updatePlayPauseIcons(false);
-            if (isSafariBrowser) {
-              showToast("Safari bloqueó el inicio automático tras descargar de Drive: toca el botón blanco ▶ para reproducir.");
-            }
+            setStatus("Lista");
           }
-        } else {
-          setStatus("Lista");
-          updatePlayPauseIcons(false);
-          setTimeout(prefetchUpcomingTrack, 800);
-        }
-      } catch (err) {
-        if (err && err.name === "AbortError") return;
-        if (err && err.code === 401) {
-          driveAccessToken = null;
-          driveTokenExpiry = 0;
-          saveSessionState();
-          startDriveLogin(false);
+          prefetchUpcomingTracks();
           return;
         }
-        console.error(err);
-        if (reqId === loadRequestToken) {
-          setStatus("Error de audio");
+
+        // Escritorio / Android: streaming via <audio> conectado al grafo Web Audio DSP
+        let mediaUrl = "";
+        if (track.source === "local") {
+          mediaUrl = URL.createObjectURL(track.file);
+        } else {
+          await fetchTrackArrayBuffer(track, activeAbortController.signal);
+          if (reqId !== loadRequestToken) return;
+          mediaUrl = driveBlobCache.get(track.uid).blobUrl;
+        }
+
+        audioEl.src = mediaUrl;
+        audioEl.playbackRate = parseFloat(sliderSpeed.value) || 1.0;
+        updateMediaSession(track);
+
+        if (autoPlay) {
+          await audioEl.play();
+          updatePlayPauseIcons(true);
+          setStatus("Reproduciendo");
+        } else {
           updatePlayPauseIcons(false);
+          setStatus("Lista");
+        }
+        prefetchUpcomingTracks();
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        console.error(err);
+        updatePlayPauseIcons(false);
+        setStatus("Toca ▶");
+        if (err && err.name === "NotAllowedError") {
+          showToast("Pista cargada. Toca el botón blanco ▶ para iniciar el audio.");
+        } else {
+          showToast(`No se pudo cargar "${track.name}".`);
         }
       }
     }
 
     document.getElementById("btnPlayPause").addEventListener("click", async () => {
-      unlockMobileAudio();
-
       if (currentIndex === -1 && tracks.length > 0) {
         return loadTrack(0, true);
       }
-      if (!audioEl.src) {
-        if (tracks.length > 0 && currentIndex >= 0) {
-          return loadTrack(currentIndex, true);
-        }
-        showToast("Primero conecta Google Drive o carga una carpeta de música.");
+      if (!tracks.length) {
+        showToast("Primero conecta Google Drive o carga archivos de audio.");
         return;
       }
 
-      if (audioEl.paused) {
-        try {
-          await audioEl.play();
-          updatePlayPauseIcons(true);
-          setStatus("Reproduciendo");
-        } catch (err) {
-          showToast("Toca de nuevo el botón ▶ para iniciar el audio en tu teléfono.");
+      initAudioGraph();
+      if (audioCtx && audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+
+      if (isIOSOrSafari) {
+        if (!iosAudioBuffer) {
+          return loadTrack(currentIndex >= 0 ? currentIndex : 0, true);
         }
+        if (iosBufferSource) {
+          const rate = parseFloat(sliderSpeed.value) || 1.0;
+          iosStartOffset += (audioCtx.currentTime - iosStartTime) * rate;
+          stopIOSBufferPlayback();
+          updatePlayPauseIcons(false);
+          setStatus("Pausado");
+        } else {
+          startIOSBufferPlayback(iosStartOffset >= iosAudioBuffer.duration ? 0 : iosStartOffset);
+        }
+        return;
+      }
+
+      if (!audioEl.src) {
+        return loadTrack(currentIndex >= 0 ? currentIndex : 0, true);
+      }
+
+      if (audioEl.paused) {
+        await audioEl.play();
+        updatePlayPauseIcons(true);
+        setStatus("Reproduciendo");
       } else {
         audioEl.pause();
         updatePlayPauseIcons(false);
@@ -2830,69 +2773,51 @@
       }
     });
 
-    document.getElementById("btnNext").addEventListener("click", () => {
-      const nextIdx = getNextIndex(1);
-      if (nextIdx !== -1) loadTrack(nextIdx, true);
-    });
-
-    document.getElementById("btnPrev").addEventListener("click", () => {
-      const prevIdx = getNextIndex(-1);
-      if (prevIdx !== -1) loadTrack(prevIdx, true);
-    });
+    document.getElementById("btnNext").addEventListener("click", () => loadTrack(getNextIndex(1), true));
+    document.getElementById("btnPrev").addEventListener("click", () => loadTrack(getNextIndex(-1), true));
 
     document.getElementById("btnShuffle").addEventListener("click", (e) => {
       isShuffle = !isShuffle;
-      const btn = e.currentTarget;
-      btn.classList.toggle("is-on", isShuffle);
+      e.currentTarget.classList.toggle("is-on", isShuffle);
+      if (isShuffle) rebuildShuffleQueue(currentIndex >= 0 ? currentIndex : 0);
+      renderNextCards();
+      prefetchUpcomingTracks();
       saveSessionState();
-
-      if (isShuffle && tracks.length > 1) {
-        rebuildShuffleQueue(currentIndex);
-        renderNextCards();
-        const nextIdx = getNextIndex(1);
-        setStatus("Aleatorio: ON");
-        if (nextIdx !== -1) {
-          loadTrack(nextIdx, true);
-        }
-      } else {
-        setStatus(isShuffle ? "Aleatorio: ON" : "Aleatorio: OFF");
-        renderNextCards();
-      }
+      setStatus(isShuffle ? "Aleatorio ON" : "Aleatorio OFF");
     });
 
     document.getElementById("btnRepeat").addEventListener("click", (e) => {
       isRepeat = !isRepeat;
       e.currentTarget.classList.toggle("is-on", isRepeat);
-      setStatus(isRepeat ? "Repetir: ON" : "Repetir: OFF");
       saveSessionState();
-    });
-
-    document.getElementById("btnRepeat").addEventListener("click", (e) => {
-      isRepeat = !isRepeat;
-      e.currentTarget.classList.toggle("is-on", isRepeat);
-      setStatus(isRepeat ? "Repetir: ON" : "Repetir: OFF");
+      setStatus(isRepeat ? "Repetir ON" : "Repetir OFF");
     });
 
     audioEl.addEventListener("ended", () => {
       if (isRepeat) {
         audioEl.currentTime = 0;
-        audioEl.play().catch(() => {});
+        audioEl.play();
       } else {
-        const nextIdx = getNextIndex(1);
-        if (nextIdx !== -1) loadTrack(nextIdx, true, true);
+        loadTrack(getNextIndex(1), true, true);
+      }
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (audioCtx && audioCtx.state === "suspended" && (!audioEl.paused || iosBufferSource)) {
+        audioCtx.resume().catch(() => {});
       }
     });
 
     volumeSlider.addEventListener("input", () => {
       const v = parseFloat(volumeSlider.value);
       audioEl.volume = v;
-      if (masterGain) masterGain.gain.value = v;
+      if (masterGain && isIOSOrSafari) masterGain.gain.value = v;
       volPctLabel.textContent = `${Math.round(v * 100)}%`;
       saveSessionState();
     });
 
     audioEl.addEventListener("timeupdate", () => {
-      if (!audioEl.duration || isNaN(audioEl.duration)) return;
+      if (isIOSOrSafari || !audioEl.duration || isNaN(audioEl.duration)) return;
       const pct = (audioEl.currentTime / audioEl.duration) * 100;
       seekBar.value = pct;
       updateScrubberFill(pct);
@@ -2904,38 +2829,45 @@
     seekBar.addEventListener("input", () => {
       const pct = parseFloat(seekBar.value) || 0;
       updateScrubberFill(pct);
+      if (isIOSOrSafari && iosAudioBuffer) {
+        const targetSec = (pct / 100) * iosAudioBuffer.duration;
+        currentTimeEl.textContent = formatTime(targetSec);
+        if (iosBufferSource) {
+          startIOSBufferPlayback(targetSec);
+        } else {
+          iosStartOffset = targetSec;
+        }
+        return;
+      }
       if (!audioEl.duration || isNaN(audioEl.duration)) return;
       audioEl.currentTime = (pct / 100) * audioEl.duration;
+      syncMediaSessionPosition();
     });
 
     function formatTime(sec) {
+      if (!sec || isNaN(sec) || !isFinite(sec)) return "0:00";
       const m = Math.floor(sec / 60);
       const s = Math.floor(sec % 60);
       return `${m}:${s < 10 ? "0" : ""}${s}`;
     }
 
-    // --- Tarjetas superiores "Next composition" ---
+    // --- Renderizado de Tarjetas Next Composition, Biblioteca y Favoritos ---
     function renderNextCards() {
-      if (!tracks.length) return;
       const upcoming = peekUpcomingIndices(2);
       if (!upcoming.length) return;
-
       nextCardsContainer.innerHTML = "";
-      upcoming.forEach((idx, pos) => {
+      upcoming.forEach((idx) => {
         const t = tracks[idx];
+        if (!t) return;
         const card = document.createElement("div");
         card.className = "next-card";
-        if (pos === 1) {
-          card.style.background = "linear-gradient(135deg, #6d28d9, #be185d 65%, #0284c7)";
-        }
-
         card.innerHTML = `
           <div class="next-card-overlay">
             <div class="next-card-info">
-              <div class="next-card-title">${t.name}</div>
+              <div class="next-card-title">${t.name.replace(/\.[^/.]+$/, "")}</div>
               <div class="next-card-sub">${t.originTag}</div>
             </div>
-            <button type="button" class="mini-play" aria-label="Reproducir">▶</button>
+            <button type="button" class="mini-play" aria-label="Play">▶</button>
           </div>
         `;
         card.addEventListener("click", () => loadTrack(idx, true));
@@ -2943,41 +2875,37 @@
       });
     }
 
-    // --- Renderizado de Biblioteca numerada (01, 02, 03...) ---
     function createTrackRowElement(t, idx, displayNumber) {
       const row = document.createElement("div");
       row.className = "track-row" + (idx === currentIndex ? " active" : "");
       row.dataset.index = idx;
 
-      const numStr = String(displayNumber).padStart(2, "0");
-      const initials = t.name.replace(/[^a-zA-Z0-9]/g, "").slice(0, 2).toUpperCase() || "♫";
       const isLoved = favoriteIds.has(t.uid);
+      const grad = THUMB_GRADIENTS[idx % THUMB_GRADIENTS.length];
+      const initials = t.name.replace(/[^a-zA-Z0-9]/g, "").slice(0, 2).toUpperCase() || "♫";
 
       row.innerHTML = `
-        <span class="track-num">${numStr}</span>
-        <div class="track-thumb" style="background:${t.gradient};">${initials}</div>
+        <span class="track-num">${String(displayNumber).padStart(2, "0")}</span>
+        <div class="track-thumb" style="background:${grad};">${initials}</div>
         <div class="track-main-info">
           <div class="track-row-title">${t.name}</div>
           <div class="track-row-sub">${t.originTag}</div>
         </div>
+        <span class="track-origin-col">${t.originTag}</span>
         <span class="track-size-col">${t.meta}</span>
-        <span class="track-origin-col">${t.source === "drive" ? "Cloud" : "Local"}</span>
-        <button type="button" class="fav-btn ${isLoved ? "loved" : ""}" title="Favorito" aria-label="Marcar favorito">
+        <button type="button" class="fav-btn ${isLoved ? "loved" : ""}" title="Favorito" aria-label="Favorito">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="${isLoved ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2.2">
             <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
           </svg>
         </button>
       `;
 
-      row.addEventListener("click", (e) => {
-        if (e.target.closest(".fav-btn")) {
-          e.stopPropagation();
-          toggleTrackFavorite(t.uid);
-          return;
-        }
-        loadTrack(idx, true);
+      row.querySelector(".fav-btn").addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleTrackFavorite(t.uid);
       });
 
+      row.addEventListener("click", () => loadTrack(idx, true));
       return row;
     }
 
@@ -2987,7 +2915,12 @@
       trackCountEl.textContent = tracks.length;
 
       if (!tracks.length) {
-        playlistEl.innerHTML = `<div class="empty-library">Tu biblioteca está vacía.<br />Usa <strong>Conectar Drive</strong> o <strong>Cargar Carpeta</strong>.</div>`;
+        playlistEl.innerHTML = `
+          <div class="empty-library">
+            Tu biblioteca está vacía.<br />
+            Haz clic en <strong>Conectar Drive</strong> o en <strong>Cargar Carpeta</strong> para importar tu música.
+          </div>
+        `;
         return;
       }
 
@@ -2999,7 +2932,7 @@
       });
 
       if (count === 0) {
-        playlistEl.innerHTML = `<div class="empty-library">No hay coincidencias para "${searchInput.value}".</div>`;
+        playlistEl.innerHTML = `<div class="empty-library">No hay canciones que coincidan con "${searchInput.value}".</div>`;
       }
     }
 
@@ -3023,10 +2956,7 @@
       });
     }
 
-    searchInput.addEventListener("input", () => {
-      switchView("home");
-      renderPlaylist();
-    });
+    searchInput.addEventListener("input", renderPlaylist);
 
     function setStatus(msg) {
       statusText.textContent = msg;
