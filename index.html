@@ -1513,9 +1513,10 @@
     let driveAccessToken = null;
     let driveTokenExpiry = 0;
     let driveUserEmail = "";
-    let currentObjectUrl = null;
     let activeAbortController = null;
     let loadRequestToken = 0;
+    const driveBlobCache = new Map();
+    const MAX_DRIVE_CACHE = 8;
     const favoriteIds = new Set();
     const STORAGE_KEY = "drive_music_studio_state_v1";
 
@@ -1529,68 +1530,128 @@
       toastBanner.classList.remove("visible");
     });
 
-    function rebuildShuffleQueue(anchorIndex = currentIndex) {
-      if (!tracks.length) {
-        shuffleQueue = [];
-        return;
-      }
-      const indices = tracks.map((_, idx) => idx).filter((idx) => idx !== anchorIndex);
+    function loadSavedFavorites() {
+      try {
+        const raw = localStorage.getItem("drive_music_favs_v1");
+        if (raw) {
+          JSON.parse(raw).forEach((id) => favoriteIds.add(id));
+        }
+      } catch (_) {}
+    }
+
+    function rebuildShuffleQueue(anchorIdx = 0) {
+      const indices = tracks.map((_, i) => i).filter((i) => i !== anchorIdx);
       for (let i = indices.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [indices[i], indices[j]] = [indices[j], indices[i]];
       }
-      shuffleQueue = anchorIndex >= 0 && anchorIndex < tracks.length ? [anchorIndex, ...indices] : indices;
+      shuffleQueue = anchorIdx >= 0 && tracks.length > 0 ? [anchorIdx, ...indices] : indices;
     }
 
     function getNextIndex(step = 1) {
       if (!tracks.length) return -1;
-      if (tracks.length === 1) return 0;
-
       if (isShuffle) {
         if (!shuffleQueue.length || shuffleQueue.length !== tracks.length) {
-          rebuildShuffleQueue(currentIndex);
+          rebuildShuffleQueue(currentIndex >= 0 ? currentIndex : 0);
         }
         const pos = shuffleQueue.indexOf(currentIndex);
-        if (pos === -1) {
-          rebuildShuffleQueue(currentIndex);
-          return shuffleQueue[1] !== undefined ? shuffleQueue[1] : 0;
-        }
-        const nextPos = (pos + step + shuffleQueue.length) % shuffleQueue.length;
-        return shuffleQueue[nextPos];
+        if (pos === -1) return shuffleQueue[0];
+        return shuffleQueue[(pos + step + shuffleQueue.length) % shuffleQueue.length];
       }
-
+      if (currentIndex === -1) return 0;
       return (currentIndex + step + tracks.length) % tracks.length;
     }
 
     function peekUpcomingIndices(count = 2) {
       if (!tracks.length) return [];
       const result = [];
-      if (tracks.length === 1) return [0];
-
       if (isShuffle) {
         if (!shuffleQueue.length || shuffleQueue.length !== tracks.length) {
-          rebuildShuffleQueue(currentIndex);
+          rebuildShuffleQueue(currentIndex >= 0 ? currentIndex : 0);
         }
         const pos = Math.max(0, shuffleQueue.indexOf(currentIndex));
-        for (let i = 1; i <= Math.min(count, shuffleQueue.length - 1); i++) {
+        for (let i = 1; i <= count && i < shuffleQueue.length; i++) {
           result.push(shuffleQueue[(pos + i) % shuffleQueue.length]);
         }
-        return result;
-      }
-
-      const base = currentIndex >= 0 ? currentIndex : 0;
-      for (let i = 1; i <= Math.min(count, tracks.length - 1); i++) {
-        result.push((base + i) % tracks.length);
+      } else {
+        const base = currentIndex >= 0 ? currentIndex : -1;
+        for (let i = 1; i <= count && i <= tracks.length; i++) {
+          const idx = (base + i) % tracks.length;
+          if (idx !== currentIndex || tracks.length === 1) result.push(idx);
+        }
       }
       return result;
     }
 
-    function loadSavedFavorites() {
+    function getMediaSessionArtwork(track) {
       try {
-        const raw = localStorage.getItem("drive_music_favs_v1");
-        if (raw) {
-          JSON.parse(raw).forEach((uid) => favoriteIds.add(uid));
-        }
+        const artCanvas = document.createElement("canvas");
+        artCanvas.width = 512;
+        artCanvas.height = 512;
+        const aCtx = artCanvas.getContext("2d");
+
+        const grad = aCtx.createLinearGradient(0, 0, 512, 512);
+        grad.addColorStop(0, "#1e1b4b");
+        grad.addColorStop(0.5, "#6d28d9");
+        grad.addColorStop(1, "#0284c7");
+        aCtx.fillStyle = grad;
+        aCtx.fillRect(0, 0, 512, 512);
+
+        aCtx.strokeStyle = "rgba(232, 121, 249, 0.75)";
+        aCtx.lineWidth = 10;
+        aCtx.beginPath();
+        aCtx.arc(256, 220, 105, 0, Math.PI * 2);
+        aCtx.stroke();
+
+        aCtx.fillStyle = "#ffffff";
+        aCtx.font = "bold 36px system-ui, sans-serif";
+        aCtx.textAlign = "center";
+        const shortName = (track && track.name ? track.name.replace(/\.[^/.]+$/, "") : "Drive Music").slice(0, 22);
+        aCtx.fillText(shortName, 256, 395);
+
+        aCtx.fillStyle = "#bae6fd";
+        aCtx.font = "600 22px system-ui, sans-serif";
+        aCtx.fillText("PRO DSP · 10-BAND EQ", 256, 435);
+
+        return [{ src: artCanvas.toDataURL("image/png"), sizes: "512x512", type: "image/png" }];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function syncMediaSessionPosition() {
+      if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setPositionState !== "function") return;
+      if (!audioEl.duration || isNaN(audioEl.duration) || !isFinite(audioEl.duration)) return;
+      try {
+        navigator.mediaSession.setPositionState({
+          duration: audioEl.duration,
+          playbackRate: audioEl.playbackRate || 1.0,
+          position: Math.min(audioEl.currentTime || 0, audioEl.duration)
+        });
+      } catch (_) {}
+    }
+
+    function updateMediaSession(track) {
+      if (!("mediaSession" in navigator) || !track) return;
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: track.name.replace(/\.[^/.]+$/, ""),
+          artist: track.originTag || "Drive Music Studio",
+          album: "Pro DSP 10-Band EQ",
+          artwork: getMediaSessionArtwork(track)
+        });
+        navigator.mediaSession.playbackState = audioEl.paused ? "paused" : "playing";
+        navigator.mediaSession.setActionHandler("play", () => document.getElementById("btnPlayPause").click());
+        navigator.mediaSession.setActionHandler("pause", () => document.getElementById("btnPlayPause").click());
+        navigator.mediaSession.setActionHandler("previoustrack", () => document.getElementById("btnPrev").click());
+        navigator.mediaSession.setActionHandler("nexttrack", () => document.getElementById("btnNext").click());
+        navigator.mediaSession.setActionHandler("seekto", (details) => {
+          if (details && typeof details.seekTime === "number" && audioEl.duration) {
+            audioEl.currentTime = Math.max(0, Math.min(details.seekTime, audioEl.duration));
+            syncMediaSessionPosition();
+          }
+        });
+        syncMediaSessionPosition();
       } catch (_) {}
     }
 
@@ -1891,6 +1952,13 @@
       try {
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
         audioCtx = new AudioContextClass();
+
+        // Evitar que el sistema operativo suspenda el AudioContext al apagar la pantalla
+        audioCtx.onstatechange = () => {
+          if (audioCtx && (audioCtx.state === "suspended" || audioCtx.state === "interrupted") && !audioEl.paused) {
+            audioCtx.resume().catch(() => {});
+          }
+        };
 
         if (!sourceCreated) {
           const source = audioCtx.createMediaElementSource(audioEl);
@@ -2517,47 +2585,126 @@
       rebuildShuffleQueue(0);
       renderPlaylist();
       renderNextCards();
-      setStatus(`${tracks.length} pistas`);
+      setStatus(`${tracks.length} pistas locales`);
       loadTrack(0, true);
     }
 
-    document.getElementById("folderInput").addEventListener("change", (e) => handleLocalFiles(e.target.files));
-    document.getElementById("folderInputTop").addEventListener("change", (e) => handleLocalFiles(e.target.files));
-    // --- Reproducción con actualización inmediata en vivo y compatibilidad móvil ---
+    // En teléfonos móviles quitar webkitdirectory permite seleccionar múltiples canciones sin bloquear el selector
+    const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    ["folderInput", "folderInputTop", "filesInput"].forEach((inputId) => {
+      const el = document.getElementById(inputId);
+      if (!el) return;
+      if (isMobileDevice && el.hasAttribute("webkitdirectory")) {
+        el.removeAttribute("webkitdirectory");
+      }
+      el.addEventListener("change", (e) => {
+        handleLocalFiles(e.target.files);
+        e.target.value = "";
+      });
+    });
+
+    // --- Reproducción con actualización inmediata en vivo y compatibilidad móvil / Safari ---
+    const SILENT_WAV_DATA_URI = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+    const isSafariBrowser = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+
     function updatePlayPauseIcons(isPlaying) {
       document.getElementById("iconPlay").style.display = isPlaying ? "none" : "block";
       document.getElementById("iconPause").style.display = isPlaying ? "block" : "none";
     }
 
-    // Desbloquea el motor de audio en el mismo milisegundo del toque en teléfonos móviles
-    function unlockMobileAudio() {
+    // Desbloquea tanto AudioContext como la etiqueta <audio> en el mismo milisegundo del toque (vital en iOS Safari)
+    function unlockMobileAudio(primeElement = false) {
       initAudioGraph();
       if (audioCtx && audioCtx.state === "suspended") {
         audioCtx.resume().catch(() => {});
       }
+      if (primeElement) {
+        try {
+          audioEl.src = SILENT_WAV_DATA_URI;
+          const p = audioEl.play();
+          if (p && typeof p.then === "function") {
+            p.then(() => audioEl.pause()).catch(() => {});
+          }
+        } catch (_) {}
+      }
     }
 
-    function updateMediaSession(track) {
-      if (!("mediaSession" in navigator) || !track) return;
-      try {
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: track.name,
-          artist: track.originTag || "Drive Music Studio",
-          album: "Pro DSP 10-Band EQ"
-        });
-        navigator.mediaSession.setActionHandler("play", () => document.getElementById("btnPlayPause").click());
-        navigator.mediaSession.setActionHandler("pause", () => document.getElementById("btnPlayPause").click());
-        navigator.mediaSession.setActionHandler("previoustrack", () => document.getElementById("btnPrev").click());
-        navigator.mediaSession.setActionHandler("nexttrack", () => document.getElementById("btnNext").click());
-      } catch (_) {}
+    function getCachedDriveUrl(trackId) {
+      if (!driveBlobCache.has(trackId)) return null;
+      const url = driveBlobCache.get(trackId);
+      // Refrescar prioridad LRU en caché
+      driveBlobCache.delete(trackId);
+      driveBlobCache.set(trackId, url);
+      return url;
     }
 
-    async function loadTrack(index, autoPlay = true) {
+    function setCachedDriveUrl(trackId, url) {
+      if (driveBlobCache.has(trackId)) return;
+      if (driveBlobCache.size >= MAX_DRIVE_CACHE) {
+        const oldestKey = driveBlobCache.keys().next().value;
+        const oldestUrl = driveBlobCache.get(oldestKey);
+        if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+        driveBlobCache.delete(oldestKey);
+      }
+      driveBlobCache.set(trackId, url);
+    }
+
+    async function fetchDriveTrackBlobUrl(track, signal) {
+      const cached = getCachedDriveUrl(track.id);
+      if (cached) return cached;
+
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, {
+        headers: { Authorization: `Bearer ${driveAccessToken}` },
+        signal
+      });
+      if (res.status === 401) {
+        const err = new Error("UNAUTHORIZED");
+        err.code = 401;
+        throw err;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const arrayBuffer = await res.arrayBuffer();
+      const safeMime = (track.mimeType && track.mimeType !== "application/octet-stream")
+        ? track.mimeType
+        : "audio/mpeg";
+      const typedBlob = new Blob([arrayBuffer], { type: safeMime });
+      const blobUrl = URL.createObjectURL(typedBlob);
+      setCachedDriveUrl(track.id, blobUrl);
+      return blobUrl;
+    }
+
+    function prefetchUpcomingTrack() {
+      if (!driveAccessToken || Date.now() >= driveTokenExpiry - 20000) return;
+      const upcoming = peekUpcomingIndices(2);
+      upcoming.forEach((idx) => {
+        const nextTrack = tracks[idx];
+        if (!nextTrack || nextTrack.source !== "drive") return;
+        if (driveBlobCache.has(nextTrack.id)) return;
+        fetchDriveTrackBlobUrl(nextTrack).catch(() => {});
+      });
+    }
+
+    // Mantener activo el motor de audio si el teléfono o PC apaga la pantalla
+    document.addEventListener("visibilitychange", () => {
+      if (!audioEl.paused && audioCtx && audioCtx.state !== "running") {
+        audioCtx.resume().catch(() => {});
+      }
+      if ("mediaSession" in navigator) {
+        try {
+          navigator.mediaSession.playbackState = audioEl.paused ? "paused" : "playing";
+        } catch (_) {}
+      }
+    });
+
+    async function loadTrack(index, autoPlay = true, isBackgroundTransition = false) {
       if (index < 0 || index >= tracks.length) return;
 
-      // Desbloqueo inmediato dentro del gesto táctil del usuario
-      if (autoPlay) {
-        unlockMobileAudio();
+      const track = tracks[index];
+      const isAlreadyCached = track.source === "local" || (track.source === "drive" && driveBlobCache.has(track.id));
+
+      // Desbloqueo inmediato dentro del gesto táctil (nunca usar silencio si es transición automática con pantalla apagada)
+      if (autoPlay && !isBackgroundTransition) {
+        unlockMobileAudio(!isAlreadyCached);
       }
 
       const reqId = ++loadRequestToken;
@@ -2567,7 +2714,6 @@
       }
 
       currentIndex = index;
-      const track = tracks[index];
 
       // Actualización visual inmediata antes de descargar/cargar audio
       currentTrackTitle.textContent = track.name;
@@ -2576,25 +2722,27 @@
       updateScrubberFill(0);
       currentTimeEl.textContent = "0:00";
       durationTimeEl.textContent = "0:00";
-      setStatus("Cargando...");
+      setStatus(isAlreadyCached ? "Iniciando..." : "Descargando...");
       highlightActiveTrack();
       updateNowFavButton();
       renderNextCards();
       updateMediaSession(track);
       saveSessionState();
-      audioEl.pause();
-      updatePlayPauseIcons(false);
 
-      if (currentObjectUrl) {
-        URL.revokeObjectURL(currentObjectUrl);
-        currentObjectUrl = null;
+      if (!isBackgroundTransition) {
+        if (!audioEl.paused) {
+          audioEl.pause();
+        }
+        updatePlayPauseIcons(false);
       }
 
       try {
         if (track.source === "local") {
-          currentObjectUrl = URL.createObjectURL(track.file);
+          if (!track.cachedUrl) {
+            track.cachedUrl = URL.createObjectURL(track.file);
+          }
           if (reqId !== loadRequestToken) return;
-          audioEl.src = currentObjectUrl;
+          audioEl.src = track.cachedUrl;
         } else if (track.source === "drive") {
           if (!driveAccessToken || Date.now() >= driveTokenExpiry - 15000) {
             setStatus("Renovando sesión...");
@@ -2602,27 +2750,11 @@
             return;
           }
           activeAbortController = new AbortController();
-          const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, {
-            headers: { Authorization: `Bearer ${driveAccessToken}` },
-            signal: activeAbortController.signal
-          });
-          if (res.status === 401) {
-            driveAccessToken = null;
-            driveTokenExpiry = 0;
-            saveSessionState();
-            startDriveLogin(false);
-            return;
-          }
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const arrayBuffer = await res.arrayBuffer();
+          const blobUrl = await fetchDriveTrackBlobUrl(track, activeAbortController.signal);
           if (reqId !== loadRequestToken) return;
-          const safeMime = track.mimeType || res.headers.get("content-type") || "audio/mpeg";
-          const typedBlob = new Blob([arrayBuffer], { type: safeMime });
-          currentObjectUrl = URL.createObjectURL(typedBlob);
-          audioEl.src = currentObjectUrl;
+          audioEl.src = blobUrl;
         }
 
-        audioEl.load();
         audioEl.playbackRate = parseFloat(sliderSpeed.value) || 1.0;
 
         if (autoPlay) {
@@ -2634,18 +2766,33 @@
             if (reqId !== loadRequestToken) return;
             setStatus("Reproduciendo");
             updatePlayPauseIcons(true);
+            if ("mediaSession" in navigator) {
+              try { navigator.mediaSession.playbackState = "playing"; } catch (_) {}
+            }
+            // Precargar las siguientes pistas en segundo plano para que Next/Shuffle y pantalla apagada no se corten
+            setTimeout(prefetchUpcomingTrack, 500);
           } catch (playErr) {
-            // Si el navegador móvil bloqueó el autoplay tras la descarga, queda lista para tocar Play directo
             if (reqId !== loadRequestToken) return;
             setStatus("Toca ▶ para sonar");
             updatePlayPauseIcons(false);
+            if (isSafariBrowser) {
+              showToast("Safari bloqueó el inicio automático tras descargar de Drive: toca el botón blanco ▶ para reproducir.");
+            }
           }
         } else {
           setStatus("Lista");
           updatePlayPauseIcons(false);
+          setTimeout(prefetchUpcomingTrack, 800);
         }
       } catch (err) {
         if (err && err.name === "AbortError") return;
+        if (err && err.code === 401) {
+          driveAccessToken = null;
+          driveTokenExpiry = 0;
+          saveSessionState();
+          startDriveLogin(false);
+          return;
+        }
         console.error(err);
         if (reqId === loadRequestToken) {
           setStatus("Error de audio");
@@ -2729,10 +2876,10 @@
     audioEl.addEventListener("ended", () => {
       if (isRepeat) {
         audioEl.currentTime = 0;
-        audioEl.play();
+        audioEl.play().catch(() => {});
       } else {
         const nextIdx = getNextIndex(1);
-        if (nextIdx !== -1) loadTrack(nextIdx, true);
+        if (nextIdx !== -1) loadTrack(nextIdx, true, true);
       }
     });
 
@@ -2751,6 +2898,7 @@
       updateScrubberFill(pct);
       currentTimeEl.textContent = formatTime(audioEl.currentTime);
       durationTimeEl.textContent = formatTime(audioEl.duration);
+      syncMediaSessionPosition();
     });
 
     seekBar.addEventListener("input", () => {
