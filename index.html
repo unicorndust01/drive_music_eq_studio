@@ -1444,7 +1444,7 @@
     </main>
   </div>
 
-  <audio id="audioEl" crossorigin="anonymous"></audio>
+  <audio id="audioEl" playsinline preload="auto"></audio>
 
   <script>
     const DEFAULT_CLIENT_ID = "854946643826-sgmbeqdbndmml01ob1ov5si1msthgqfs.apps.googleusercontent.com";
@@ -1657,7 +1657,7 @@
             highlightActiveTrack();
             updateNowFavButton();
             setStatus("Reconectando Drive...");
-            attemptSilentDriveRefresh();
+            startDriveLogin(true);
           }
         }
       } catch (err) {
@@ -2404,6 +2404,7 @@
           source: "drive",
           id: f.id,
           name: f.name,
+          mimeType: f.mimeType || "audio/mpeg",
           meta: f.size ? `${(f.size / (1024 * 1024)).toFixed(1)} MB` : "Drive",
           originTag: "Google Drive",
           gradient: THUMB_GRADIENTS[i % THUMB_GRADIENTS.length]
@@ -2456,57 +2457,42 @@
 
     document.getElementById("folderInput").addEventListener("change", (e) => handleLocalFiles(e.target.files));
     document.getElementById("folderInputTop").addEventListener("change", (e) => handleLocalFiles(e.target.files));
-    document.getElementById("filesInput").addEventListener("change", (e) => handleLocalFiles(e.target.files));
-
-    // --- Lógica de Shuffle sin repetición y actualización instantánea ---
-    function rebuildShuffleQueue(anchorIndex = currentIndex) {
-      const indices = tracks.map((_, i) => i).filter((i) => i !== anchorIndex);
-      for (let i = indices.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [indices[i], indices[j]] = [indices[j], indices[i]];
-      }
-      shuffleQueue = indices;
-    }
-
-    function getNextIndex(step = 1) {
-      if (!tracks.length) return -1;
-      if (tracks.length === 1) return 0;
-
-      if (isShuffle) {
-        if (!shuffleQueue.length) {
-          rebuildShuffleQueue(currentIndex);
-        }
-        const nextIdx = shuffleQueue.shift();
-        return typeof nextIdx === "number" ? nextIdx : (currentIndex + 1) % tracks.length;
-      }
-
-      return (currentIndex + step + tracks.length) % tracks.length;
-    }
-
-    function peekUpcomingIndices(count = 2) {
-      if (!tracks.length) return [];
-      if (tracks.length === 1) return [0];
-
-      if (isShuffle) {
-        if (!shuffleQueue.length) rebuildShuffleQueue(currentIndex);
-        return shuffleQueue.slice(0, count);
-      }
-
-      const list = [];
-      for (let step = 1; step <= Math.min(count, tracks.length - 1); step++) {
-        list.push((currentIndex + step) % tracks.length);
-      }
-      return list;
-    }
-
-    // --- Reproducción con actualización inmediata en vivo ---
+    // --- Reproducción con actualización inmediata en vivo y compatibilidad móvil ---
     function updatePlayPauseIcons(isPlaying) {
       document.getElementById("iconPlay").style.display = isPlaying ? "none" : "block";
       document.getElementById("iconPause").style.display = isPlaying ? "block" : "none";
     }
 
+    // Desbloquea el motor de audio en el mismo milisegundo del toque en teléfonos móviles
+    function unlockMobileAudio() {
+      initAudioGraph();
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function updateMediaSession(track) {
+      if (!("mediaSession" in navigator) || !track) return;
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: track.name,
+          artist: track.originTag || "Drive Music Studio",
+          album: "Pro DSP 10-Band EQ"
+        });
+        navigator.mediaSession.setActionHandler("play", () => document.getElementById("btnPlayPause").click());
+        navigator.mediaSession.setActionHandler("pause", () => document.getElementById("btnPlayPause").click());
+        navigator.mediaSession.setActionHandler("previoustrack", () => document.getElementById("btnPrev").click());
+        navigator.mediaSession.setActionHandler("nexttrack", () => document.getElementById("btnNext").click());
+      } catch (_) {}
+    }
+
     async function loadTrack(index, autoPlay = true) {
       if (index < 0 || index >= tracks.length) return;
+
+      // Desbloqueo inmediato dentro del gesto táctil del usuario
+      if (autoPlay) {
+        unlockMobileAudio();
+      }
 
       const reqId = ++loadRequestToken;
       if (activeAbortController) {
@@ -2528,14 +2514,10 @@
       highlightActiveTrack();
       updateNowFavButton();
       renderNextCards();
+      updateMediaSession(track);
       saveSessionState();
       audioEl.pause();
       updatePlayPauseIcons(false);
-
-      initAudioGraph();
-      if (audioCtx && audioCtx.state === "suspended") {
-        await audioCtx.resume();
-      }
 
       if (currentObjectUrl) {
         URL.revokeObjectURL(currentObjectUrl);
@@ -2566,19 +2548,32 @@
             return;
           }
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const blob = await res.blob();
+          const arrayBuffer = await res.arrayBuffer();
           if (reqId !== loadRequestToken) return;
-          currentObjectUrl = URL.createObjectURL(blob);
+          const safeMime = track.mimeType || res.headers.get("content-type") || "audio/mpeg";
+          const typedBlob = new Blob([arrayBuffer], { type: safeMime });
+          currentObjectUrl = URL.createObjectURL(typedBlob);
           audioEl.src = currentObjectUrl;
         }
 
+        audioEl.load();
         audioEl.playbackRate = parseFloat(sliderSpeed.value) || 1.0;
 
         if (autoPlay) {
-          await audioEl.play();
-          if (reqId !== loadRequestToken) return;
-          setStatus("Reproduciendo");
-          updatePlayPauseIcons(true);
+          try {
+            if (audioCtx && audioCtx.state === "suspended") {
+              await audioCtx.resume();
+            }
+            await audioEl.play();
+            if (reqId !== loadRequestToken) return;
+            setStatus("Reproduciendo");
+            updatePlayPauseIcons(true);
+          } catch (playErr) {
+            // Si el navegador móvil bloqueó el autoplay tras la descarga, queda lista para tocar Play directo
+            if (reqId !== loadRequestToken) return;
+            setStatus("Toca ▶ para sonar");
+            updatePlayPauseIcons(false);
+          }
         } else {
           setStatus("Lista");
           updatePlayPauseIcons(false);
@@ -2594,21 +2589,27 @@
     }
 
     document.getElementById("btnPlayPause").addEventListener("click", async () => {
+      unlockMobileAudio();
+
       if (currentIndex === -1 && tracks.length > 0) {
         return loadTrack(0, true);
       }
       if (!audioEl.src) {
+        if (tracks.length > 0 && currentIndex >= 0) {
+          return loadTrack(currentIndex, true);
+        }
         showToast("Primero conecta Google Drive o carga una carpeta de música.");
         return;
       }
 
-      initAudioGraph();
-      if (audioCtx && audioCtx.state === "suspended") await audioCtx.resume();
-
       if (audioEl.paused) {
-        await audioEl.play();
-        updatePlayPauseIcons(true);
-        setStatus("Reproduciendo");
+        try {
+          await audioEl.play();
+          updatePlayPauseIcons(true);
+          setStatus("Reproduciendo");
+        } catch (err) {
+          showToast("Toca de nuevo el botón ▶ para iniciar el audio en tu teléfono.");
+        }
       } else {
         audioEl.pause();
         updatePlayPauseIcons(false);
