@@ -1468,14 +1468,169 @@
     let isRepeat = false;
     let shuffleQueue = [];
     let driveAccessToken = null;
+    let driveTokenExpiry = 0;
+    let driveUserEmail = "";
     let currentObjectUrl = null;
     let activeAbortController = null;
     let loadRequestToken = 0;
     const favoriteIds = new Set();
+    const STORAGE_KEY = "drive_music_studio_state_v1";
 
-    function showToast(msg) {
-      toastMessage.textContent = msg;
-      toastBanner.classList.add("visible");
+    function loadSavedFavorites() {
+      try {
+        const raw = localStorage.getItem("drive_music_favs_v1");
+        if (raw) {
+          JSON.parse(raw).forEach((uid) => favoriteIds.add(uid));
+        }
+      } catch (_) {}
+    }
+
+    function saveFavorites() {
+      try {
+        localStorage.setItem("drive_music_favs_v1", JSON.stringify(Array.from(favoriteIds)));
+      } catch (_) {}
+    }
+
+    function saveSessionState() {
+      try {
+        const driveTracksOnly = tracks.filter((t) => t.source === "drive");
+        const state = {
+          driveAccessToken,
+          driveTokenExpiry,
+          driveUserEmail,
+          driveTracks: driveTracksOnly,
+          currentTrackUid: tracks[currentIndex] ? tracks[currentIndex].uid : null,
+          isShuffle,
+          isRepeat,
+          volume: parseFloat(volumeSlider.value),
+          preset: document.getElementById("presetSelect").value,
+          bands: bandSliders.map((s) => parseFloat(s.value)),
+          fx: {
+            ...fxState,
+            speed: parseFloat(sliderSpeed.value) || 1.0
+          }
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (_) {}
+    }
+
+    function restoreSessionState() {
+      loadSavedFavorites();
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const state = JSON.parse(raw);
+
+        // Restaurar volumen
+        if (typeof state.volume === "number") {
+          volumeSlider.value = state.volume;
+          audioEl.volume = state.volume;
+          volPctLabel.textContent = `${Math.round(state.volume * 100)}%`;
+        }
+
+        // Restaurar modos Shuffle y Repeat
+        if (state.isShuffle) {
+          isShuffle = true;
+          document.getElementById("btnShuffle").classList.add("is-on");
+        }
+        if (state.isRepeat) {
+          isRepeat = true;
+          document.getElementById("btnRepeat").classList.add("is-on");
+        }
+
+        // Restaurar EQ y Preset
+        if (state.preset) {
+          const sel = document.getElementById("presetSelect");
+          if ([...sel.options].some((o) => o.value === state.preset)) {
+            sel.value = state.preset;
+          }
+        }
+        if (Array.isArray(state.bands) && state.bands.length === FREQUENCIES.length) {
+          const sel = document.getElementById("presetSelect");
+          const label = sel.options[sel.selectedIndex]
+            ? sel.options[sel.selectedIndex].text.replace(/^Aparato:\s*|^Género:\s*/i, "")
+            : "Custom";
+          applyEqValues(state.bands, label);
+        }
+
+        // Restaurar Pro Sound FX Suite
+        if (state.fx) {
+          Object.assign(fxState, state.fx);
+
+          toggleXBassBtn.textContent = fxState.xBassEnabled ? "ON" : "OFF";
+          toggleXBassBtn.classList.toggle("on", fxState.xBassEnabled);
+          sliderXBassGain.value = fxState.xBassGain;
+          sliderXBassFreq.value = fxState.xBassFreq;
+          document.getElementById("valXBassGain").textContent = `+${Number(fxState.xBassGain).toFixed(1)} dB`;
+          document.getElementById("valXBassFreq").textContent = `${fxState.xBassFreq} Hz`;
+
+          toggleXWideBtn.textContent = fxState.xWideEnabled ? "ON" : "OFF";
+          toggleXWideBtn.classList.toggle("on", fxState.xWideEnabled);
+          sliderXWide.value = Math.round(fxState.xWideAmount * 100);
+          document.getElementById("valXWide").textContent = `${Math.round(fxState.xWideAmount * 100)}%`;
+
+          toggleReverbBtn.textContent = fxState.reverbEnabled ? "ON" : "OFF";
+          toggleReverbBtn.classList.toggle("on", fxState.reverbEnabled);
+          sliderReverbMix.value = Math.round(fxState.reverbMix * 100);
+          sliderReverbDecay.value = fxState.reverbDecay;
+          document.getElementById("valReverbMix").textContent = `${Math.round(fxState.reverbMix * 100)}%`;
+          document.getElementById("valReverbDecay").textContent = `${Number(fxState.reverbDecay).toFixed(1)} s`;
+
+          toggleCompBtn.textContent = fxState.compEnabled ? "ON" : "OFF";
+          toggleCompBtn.classList.toggle("on", fxState.compEnabled);
+          sliderCompThresh.value = fxState.compThresh;
+          sliderCompRatio.value = fxState.compRatio;
+          document.getElementById("valCompThresh").textContent = `${fxState.compThresh} dB`;
+          document.getElementById("valCompRatio").textContent = `${Number(fxState.compRatio).toFixed(1)}:1`;
+
+          if (typeof state.fx.speed === "number") {
+            setPlaybackSpeed(state.fx.speed, false);
+          }
+        }
+
+        // Restaurar biblioteca de Google Drive guardada
+        if (state.driveUserEmail) driveUserEmail = state.driveUserEmail;
+        if (Array.isArray(state.driveTracks) && state.driveTracks.length > 0) {
+          tracks = state.driveTracks;
+          const savedIdx = state.currentTrackUid
+            ? tracks.findIndex((t) => t.uid === state.currentTrackUid)
+            : 0;
+          const targetIdx = savedIdx >= 0 ? savedIdx : 0;
+
+          rebuildShuffleQueue(targetIdx);
+          renderPlaylist();
+          renderNextCards();
+
+          if (state.driveAccessToken && state.driveTokenExpiry > Date.now() + 60000) {
+            driveAccessToken = state.driveAccessToken;
+            driveTokenExpiry = state.driveTokenExpiry;
+            setStatus(`Drive activo (${tracks.length})`);
+            loadTrack(targetIdx, false);
+          } else {
+            // Token expirado (>1h): muestra la lista guardada al instante e intenta renovar silenciosamente
+            currentIndex = targetIdx;
+            currentTrackTitle.textContent = tracks[targetIdx].name;
+            trackSourceLabel.textContent = `${tracks[targetIdx].originTag} · ${tracks[targetIdx].meta}`;
+            highlightActiveTrack();
+            setStatus("Reconectando Drive...");
+            attemptSilentDriveRefresh();
+          }
+        }
+      } catch (err) {
+        console.warn("No se pudo restaurar la sesión previa:", err);
+      }
+    }
+
+    function attemptSilentDriveRefresh(retries = 0) {
+      if (!window.google || !google.accounts || !google.accounts.oauth2) {
+        if (retries < 8) {
+          setTimeout(() => attemptSilentDriveRefresh(retries + 1), 600);
+        } else {
+          setStatus("Listo (clic para renovar)");
+        }
+        return;
+      }
+      startDriveLogin(true);
     }
 
     document.getElementById("btnCloseToast").addEventListener("click", () => {
@@ -1550,6 +1705,7 @@
       resizeCanvas();
       switchView("home");
       updateScrubberFill(0);
+      restoreSessionState();
       drawVisualizer();
       if (window.location.protocol === "file:") {
         showToast("Modo archivo local detectado: usa 'Cargar Carpeta' o abre desde https://unicorndust01.github.io/drive_music_eq_studio/ para Google Drive.");
@@ -1799,6 +1955,7 @@
         if (filters[i]) filters[i].gain.value = val;
         updateAutoHeadroom();
         document.getElementById("activePresetBadge").textContent = "EQ: Custom";
+        saveSessionState();
       });
 
       col.append(dbLabel, slider, hzLabel);
@@ -1817,6 +1974,7 @@
       if (labelText) {
         document.getElementById("activePresetBadge").textContent = `EQ: ${labelText}`;
       }
+      saveSessionState();
     }
 
     document.getElementById("presetSelect").addEventListener("change", (e) => {
@@ -1841,18 +1999,21 @@
       toggleXBassBtn.textContent = fxState.xBassEnabled ? "ON" : "OFF";
       toggleXBassBtn.classList.toggle("on", fxState.xBassEnabled);
       syncFxNodes();
+      saveSessionState();
     });
 
     sliderXBassGain.addEventListener("input", () => {
       fxState.xBassGain = parseFloat(sliderXBassGain.value);
       document.getElementById("valXBassGain").textContent = `+${fxState.xBassGain.toFixed(1)} dB`;
       syncFxNodes();
+      saveSessionState();
     });
 
     sliderXBassFreq.addEventListener("input", () => {
       fxState.xBassFreq = parseInt(sliderXBassFreq.value, 10);
       document.getElementById("valXBassFreq").textContent = `${fxState.xBassFreq} Hz`;
       syncFxNodes();
+      saveSessionState();
     });
 
     const toggleXWideBtn = document.getElementById("toggleXWide");
@@ -1864,6 +2025,7 @@
       toggleXWideBtn.textContent = fxState.xWideEnabled ? "ON" : "OFF";
       toggleXWideBtn.classList.toggle("on", fxState.xWideEnabled);
       syncFxNodes();
+      saveSessionState();
     });
 
     sliderXWide.addEventListener("input", () => {
@@ -1871,6 +2033,7 @@
       fxState.xWideAmount = pct / 100;
       document.getElementById("valXWide").textContent = `${pct}%`;
       syncFxNodes();
+      saveSessionState();
     });
 
     const toggleReverbBtn = document.getElementById("toggleReverb");
@@ -1883,6 +2046,7 @@
       toggleReverbBtn.textContent = fxState.reverbEnabled ? "ON" : "OFF";
       toggleReverbBtn.classList.toggle("on", fxState.reverbEnabled);
       syncFxNodes();
+      saveSessionState();
     });
 
     sliderReverbMix.addEventListener("input", () => {
@@ -1890,12 +2054,14 @@
       fxState.reverbMix = pct / 100;
       document.getElementById("valReverbMix").textContent = `${pct}%`;
       syncFxNodes();
+      saveSessionState();
     });
 
     sliderReverbDecay.addEventListener("input", () => {
       fxState.reverbDecay = parseFloat(sliderReverbDecay.value);
       document.getElementById("valReverbDecay").textContent = `${fxState.reverbDecay.toFixed(1)} s`;
       syncFxNodes();
+      saveSessionState();
     });
 
     const toggleCompBtn = document.getElementById("toggleComp");
@@ -1908,29 +2074,33 @@
       toggleCompBtn.textContent = fxState.compEnabled ? "ON" : "OFF";
       toggleCompBtn.classList.toggle("on", fxState.compEnabled);
       syncFxNodes();
+      saveSessionState();
     });
 
     sliderCompThresh.addEventListener("input", () => {
       fxState.compThresh = parseFloat(sliderCompThresh.value);
       document.getElementById("valCompThresh").textContent = `${fxState.compThresh} dB`;
       syncFxNodes();
+      saveSessionState();
     });
 
     sliderCompRatio.addEventListener("input", () => {
       fxState.compRatio = parseFloat(sliderCompRatio.value);
       document.getElementById("valCompRatio").textContent = `${fxState.compRatio.toFixed(1)}:1`;
       syncFxNodes();
+      saveSessionState();
     });
 
     const sliderSpeed = document.getElementById("sliderSpeed");
     const btnResetSpeed = document.getElementById("btnResetSpeed");
 
-    function setPlaybackSpeed(rate) {
+    function setPlaybackSpeed(rate, persist = true) {
       const clamped = Math.min(1.5, Math.max(0.5, rate));
       audioEl.playbackRate = clamped;
       sliderSpeed.value = clamped;
       document.getElementById("valSpeed").textContent = `${clamped.toFixed(2)}x`;
       btnResetSpeed.textContent = `${clamped.toFixed(2)}x`;
+      if (persist) saveSessionState();
     }
 
     sliderSpeed.addEventListener("input", () => setPlaybackSpeed(parseFloat(sliderSpeed.value)));
@@ -1977,6 +2147,7 @@
 
       setPlaybackSpeed(1.0);
       syncFxNodes();
+      saveSessionState();
     });
 
     // --- Visualizador Moderno: Anillo Radial de Energía + Ondas Aurora Fluidas ---
@@ -2095,10 +2266,12 @@
     }
 
     // --- Google Drive OAuth 2.0 ---
-    function startDriveLogin() {
+    function startDriveLogin(silent = false) {
       const clientId = clientIdInput.value.trim() || DEFAULT_CLIENT_ID;
       if (!window.google || !google.accounts || !google.accounts.oauth2) {
-        showToast("Cargando librería de Google Identity... intenta de nuevo en 1 segundo.");
+        if (!silent) {
+          showToast("Cargando librería de Google Identity... intenta de nuevo en 1 segundo.");
+        }
         return;
       }
 
@@ -2106,27 +2279,40 @@
         const tokenClient = google.accounts.oauth2.initTokenClient({
           client_id: clientId,
           scope: "https://www.googleapis.com/auth/drive.readonly",
+          hint: driveUserEmail || undefined,
           callback: async (tokenResponse) => {
             if (tokenResponse.error) {
+              if (silent) {
+                setStatus("Sesión expirada");
+                return;
+              }
               setStatus("Error OAuth");
               showToast(`Error de autenticación (${tokenResponse.error}). Revisa que https://unicorndust01.github.io esté autorizado en Google Cloud Console.`);
               return;
             }
             driveAccessToken = tokenResponse.access_token;
+            const expiresInSec = Number(tokenResponse.expires_in) || 3500;
+            driveTokenExpiry = Date.now() + expiresInSec * 1000;
             setStatus("Drive Conectado");
-            await fetchDriveAudioFiles();
+            saveSessionState();
+
+            if (silent && tracks.length > 0 && currentIndex >= 0) {
+              loadTrack(currentIndex, false);
+            } else {
+              await fetchDriveAudioFiles();
+            }
           }
         });
-        tokenClient.requestAccessToken({ prompt: "consent" });
+        tokenClient.requestAccessToken({ prompt: silent ? "" : (driveUserEmail ? "" : "select_account") });
       } catch (err) {
         console.error(err);
-        showToast("No se pudo iniciar sesión en Google Drive.");
+        if (!silent) showToast("No se pudo iniciar sesión en Google Drive.");
       }
     }
 
-    document.getElementById("btnLoginDrive").addEventListener("click", startDriveLogin);
-    document.getElementById("railDriveBtn").addEventListener("click", startDriveLogin);
-    document.getElementById("btnTestDriveFromSettings").addEventListener("click", startDriveLogin);
+    document.getElementById("btnLoginDrive").addEventListener("click", () => startDriveLogin(false));
+    document.getElementById("railDriveBtn").addEventListener("click", () => startDriveLogin(false));
+    document.getElementById("btnTestDriveFromSettings").addEventListener("click", () => startDriveLogin(false));
 
     async function fetchDriveAudioFiles() {
       setStatus("Sincronizando...");
@@ -2163,6 +2349,7 @@
         renderPlaylist();
         renderNextCards();
         setStatus(`${tracks.length} pistas`);
+        saveSessionState();
 
         if (tracks.length > 0) {
           loadTrack(0, false);
@@ -2276,7 +2463,7 @@
       setStatus("Cargando...");
       highlightActiveTrack();
       renderNextCards();
-
+      saveSessionState();
       audioEl.pause();
       updatePlayPauseIcons(false);
 
@@ -2296,11 +2483,23 @@
           if (reqId !== loadRequestToken) return;
           audioEl.src = currentObjectUrl;
         } else if (track.source === "drive") {
+          if (!driveAccessToken || Date.now() >= driveTokenExpiry - 15000) {
+            setStatus("Renovando sesión...");
+            startDriveLogin(false);
+            return;
+          }
           activeAbortController = new AbortController();
           const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, {
             headers: { Authorization: `Bearer ${driveAccessToken}` },
             signal: activeAbortController.signal
           });
+          if (res.status === 401) {
+            driveAccessToken = null;
+            driveTokenExpiry = 0;
+            saveSessionState();
+            startDriveLogin(false);
+            return;
+          }
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const blob = await res.blob();
           if (reqId !== loadRequestToken) return;
@@ -2366,6 +2565,7 @@
       isShuffle = !isShuffle;
       const btn = e.currentTarget;
       btn.classList.toggle("is-on", isShuffle);
+      saveSessionState();
 
       if (isShuffle && tracks.length > 1) {
         rebuildShuffleQueue(currentIndex);
@@ -2379,6 +2579,13 @@
         setStatus(isShuffle ? "Aleatorio: ON" : "Aleatorio: OFF");
         renderNextCards();
       }
+    });
+
+    document.getElementById("btnRepeat").addEventListener("click", (e) => {
+      isRepeat = !isRepeat;
+      e.currentTarget.classList.toggle("is-on", isRepeat);
+      setStatus(isRepeat ? "Repetir: ON" : "Repetir: OFF");
+      saveSessionState();
     });
 
     document.getElementById("btnRepeat").addEventListener("click", (e) => {
@@ -2402,6 +2609,7 @@
       audioEl.volume = v;
       if (masterGain) masterGain.gain.value = v;
       volPctLabel.textContent = `${Math.round(v * 100)}%`;
+      saveSessionState();
     });
 
     audioEl.addEventListener("timeupdate", () => {
@@ -2486,6 +2694,7 @@
           e.stopPropagation();
           if (favoriteIds.has(t.uid)) favoriteIds.delete(t.uid);
           else favoriteIds.add(t.uid);
+          saveFavorites();
           renderPlaylist();
           if (viewMap.favorites.el.classList.contains("active")) renderFavorites();
           return;
