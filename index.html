@@ -337,6 +337,14 @@
       width: 100%;
     }
 
+    .now-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+    }
+
     .now-title {
       font-size: 1.15rem;
       font-weight: 800;
@@ -344,7 +352,35 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      padding: 0 6px;
+      padding: 0 2px;
+      max-width: 280px;
+    }
+
+    .now-fav-btn {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #b4afd0;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.16s ease;
+    }
+
+    .now-fav-btn:hover {
+      background: rgba(236, 72, 153, 0.2);
+      color: #f472b6;
+      transform: scale(1.08);
+    }
+
+    .now-fav-btn.loved {
+      background: rgba(236, 72, 153, 0.22);
+      border-color: rgba(236, 72, 153, 0.55);
+      color: #ec4899;
+      box-shadow: 0 0 14px rgba(236, 72, 153, 0.35);
     }
 
     .now-artist {
@@ -1097,7 +1133,14 @@
         </div>
 
         <div class="now-meta">
-          <div class="now-title" id="currentTrackTitle">Selecciona una pista</div>
+          <div class="now-title-row">
+            <div class="now-title" id="currentTrackTitle">Selecciona una pista</div>
+            <button type="button" class="now-fav-btn" id="btnNowFav" title="Agregar o quitar de Favoritos" aria-label="Favorito">
+              <svg id="nowFavIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+              </svg>
+            </button>
+          </div>
           <div class="now-artist" id="trackSourceLabel">Google Drive &amp; Local Studio</div>
         </div>
 
@@ -1612,6 +1655,7 @@
             currentTrackTitle.textContent = tracks[targetIdx].name;
             trackSourceLabel.textContent = `${tracks[targetIdx].originTag} · ${tracks[targetIdx].meta}`;
             highlightActiveTrack();
+            updateNowFavButton();
             setStatus("Reconectando Drive...");
             attemptSilentDriveRefresh();
           }
@@ -1621,20 +1665,40 @@
       }
     }
 
-    function attemptSilentDriveRefresh(retries = 0) {
-      if (!window.google || !google.accounts || !google.accounts.oauth2) {
-        if (retries < 8) {
-          setTimeout(() => attemptSilentDriveRefresh(retries + 1), 600);
-        } else {
-          setStatus("Listo (clic para renovar)");
-        }
-        return;
-      }
-      startDriveLogin(true);
+    function updateNowFavButton() {
+      const btn = document.getElementById("btnNowFav");
+      const icon = document.getElementById("nowFavIcon");
+      if (!btn || !icon) return;
+      const currentTrack = tracks[currentIndex];
+      const isLoved = currentTrack ? favoriteIds.has(currentTrack.uid) : false;
+      btn.classList.toggle("loved", isLoved);
+      icon.setAttribute("fill", isLoved ? "currentColor" : "none");
     }
 
-    document.getElementById("btnCloseToast").addEventListener("click", () => {
-      toastBanner.classList.remove("visible");
+    function toggleTrackFavorite(uid) {
+      if (!uid) return;
+      if (favoriteIds.has(uid)) {
+        favoriteIds.delete(uid);
+        setStatus("Quitado de Favoritos");
+      } else {
+        favoriteIds.add(uid);
+        setStatus("Guardado en Favoritos ♥");
+      }
+      saveFavorites();
+      updateNowFavButton();
+      renderPlaylist();
+      if (viewMap.favorites.el.classList.contains("active")) {
+        renderFavorites();
+      }
+    }
+
+    document.getElementById("btnNowFav").addEventListener("click", () => {
+      const currentTrack = tracks[currentIndex];
+      if (!currentTrack) {
+        showToast("Selecciona o reproduce primero una canción para guardarla en Favoritos.");
+        return;
+      }
+      toggleTrackFavorite(currentTrack.uid);
     });
 
     function updateScrubberFill(pct) {
@@ -2462,6 +2526,7 @@
       durationTimeEl.textContent = "0:00";
       setStatus("Cargando...");
       highlightActiveTrack();
+      updateNowFavButton();
       renderNextCards();
       saveSessionState();
       audioEl.pause();
@@ -2692,11 +2757,7 @@
       row.addEventListener("click", (e) => {
         if (e.target.closest(".fav-btn")) {
           e.stopPropagation();
-          if (favoriteIds.has(t.uid)) favoriteIds.delete(t.uid);
-          else favoriteIds.add(t.uid);
-          saveFavorites();
-          renderPlaylist();
-          if (viewMap.favorites.el.classList.contains("active")) renderFavorites();
+          toggleTrackFavorite(t.uid);
           return;
         }
         loadTrack(idx, true);
