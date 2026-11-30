@@ -1404,7 +1404,7 @@
   <audio id="audioEl" crossorigin="anonymous"></audio>
 
   <script>
-    const DEFAULT_CLIENT_ID = "744013349856-n4n9tj0vaed4ap33gpmns3lb9924qi5d.apps.googleusercontent.com";
+    const DEFAULT_CLIENT_ID = "854946643826-sgmbeqdbndmml01ob1ov5si1msthgqfs.apps.googleusercontent.com";
     const FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
     const PRESETS = {
@@ -1415,14 +1415,14 @@
       electronic:             [5, 4, 1.5, 0, -1, 1, 2.5, 4, 5, 5.5],
       rock:                   [4.5, 3, 1, -1, -0.5, 1.5, 3, 4, 3.5, 2.5],
 
-      // Por Aparato
+      // Aparatos
       dev_headsets:           [3.5, 3, 1.5, 0.5, 0, 1, 2, 2.5, 1.5, 1],
       dev_earbuds:            [2.5, 3, 2, 1, 0.5, 1, 1.5, -1, -1.5, -1],
       dev_mini_speaker:       [-7, -4.5, 3, 4.5, 2, 2.5, 3.5, 4, 2.5, 1.5],
       dev_big_speaker:        [5.5, 4.5, 2, 0, -1, 0.5, 1.5, 3, 3.5, 3],
       dev_laptop:             [-6, -3, 2.5, 4, 4.5, 4.5, 4, 3.5, 2, 1],
 
-      // Por Género Musical
+      // Géneros musicales
       gen_phonk:              [8, 7, 5, 1.5, -1.5, -1, 1, 3, 5.5, 6.5],
       gen_industrial_dubstep: [7.5, 6, 3.5, 1, 2, 3.5, 4.5, 4, 3, 2.5],
       gen_synthwave:          [5, 4.5, 2, 0.5, 0, 1, 2, 3.5, 5, 5.5],
@@ -1432,108 +1432,69 @@
     };
 
     const THUMB_GRADIENTS = [
-      "linear-gradient(135deg, #6366f1, #a855f7)",
-      "linear-gradient(135deg, #ec4899, #8b5cf6)",
-      "linear-gradient(135deg, #0ea5e9, #6366f1)",
-      "linear-gradient(135deg, #d946ef, #38bdf8)",
-      "linear-gradient(135deg, #7c3aed, #db2777)"
+      "linear-gradient(135deg, #3b82f6, #1d4ed8)",
+      "linear-gradient(135deg, #a855f7, #ec4899)",
+      "linear-gradient(135deg, #f97316, #db2777)",
+      "linear-gradient(135deg, #06b6d4, #6366f1)",
+      "linear-gradient(135deg, #8b5cf6, #0ea5e9)"
     ];
 
+    // Elementos DOM
     const audioEl = document.getElementById("audioEl");
     const statusText = document.getElementById("statusText");
     const currentTrackTitle = document.getElementById("currentTrackTitle");
     const trackSourceLabel = document.getElementById("trackSourceLabel");
+    const seekBar = document.getElementById("seekBar");
     const currentTimeEl = document.getElementById("currentTime");
     const durationTimeEl = document.getElementById("durationTime");
     const volumeSlider = document.getElementById("volumeSlider");
     const volPctLabel = document.getElementById("volPctLabel");
     const playlistEl = document.getElementById("playlistEl");
     const favoritesListEl = document.getElementById("favoritesListEl");
+    const nextCardsContainer = document.getElementById("nextCardsContainer");
     const trackCountEl = document.getElementById("trackCount");
     const searchInput = document.getElementById("searchInput");
     const clientIdInput = document.getElementById("clientIdInput");
-    const nextCardsContainer = document.getElementById("nextCardsContainer");
-    const seekBar = document.getElementById("seekBar");
-    const activePresetBadge = document.getElementById("activePresetBadge");
+    const toastBanner = document.getElementById("toastBanner");
+    const toastMessage = document.getElementById("toastMessage");
     const canvas = document.getElementById("spectrumCanvas");
     const canvasWrapper = document.getElementById("canvasWrapper");
     const ctx = canvas.getContext("2d");
 
+    // Estado de la aplicación
     let tracks = [];
-    let favorites = new Set();
     let currentIndex = -1;
     let isShuffle = false;
     let isRepeat = false;
     let shuffleQueue = [];
     let driveAccessToken = null;
     let currentObjectUrl = null;
-    let loadRequestId = 0;
-    let activeFetchController = null;
+    let activeAbortController = null;
+    let loadRequestToken = 0;
+    const favoriteIds = new Set();
 
     function showToast(msg) {
-      document.getElementById("toastMessage").textContent = msg;
-      document.getElementById("toastBanner").classList.add("visible");
+      toastMessage.textContent = msg;
+      toastBanner.classList.add("visible");
     }
 
     document.getElementById("btnCloseToast").addEventListener("click", () => {
-      document.getElementById("toastBanner").classList.remove("visible");
+      toastBanner.classList.remove("visible");
     });
 
-    // Actualizar relleno degradado moderno de la barra de progreso
-    function updateScrubberFill(percent) {
-      const pct = Math.min(100, Math.max(0, percent));
-      seekBar.value = pct;
-      const mid = (pct * 0.55).toFixed(1);
-      seekBar.style.background = `linear-gradient(90deg, #a855f7 0%, #e879f9 ${mid}%, #38bdf8 ${pct.toFixed(1)}%, rgba(255, 255, 255, 0.16) ${pct.toFixed(1)}%)`;
+    function updateScrubberFill(pct) {
+      const clamped = Math.max(0, Math.min(100, pct || 0));
+      seekBar.style.background = `linear-gradient(90deg, #a855f7 0%, #e879f9 ${clamped * 0.6}%, #38bdf8 ${clamped}%, rgba(255, 255, 255, 0.16) ${clamped}%)`;
     }
 
-    seekBar.addEventListener("input", () => {
-      const pct = parseFloat(seekBar.value) || 0;
-      updateScrubberFill(pct);
-      if (!audioEl.duration || isNaN(audioEl.duration)) return;
-      audioEl.currentTime = (pct / 100) * audioEl.duration;
-      currentTimeEl.textContent = formatTime(audioEl.currentTime);
-    });
-
-    // Navegación entre vistas del panel derecho blanco
-    function switchView(viewName) {
-      document.querySelectorAll(".rail-btn[data-view]").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.view === viewName);
-      });
-      document.querySelectorAll(".view-section").forEach((sec) => {
-        sec.classList.remove("active");
-      });
-
-      const titles = {
-        home: "Home",
-        eq: "EQ & Pro FX",
-        favorites: "Favoritos",
-        settings: "Ajustes OAuth"
-      };
-      document.getElementById("viewHeading").textContent = titles[viewName] || "Home";
-
-      const targetId = {
-        home: "viewHome",
-        eq: "viewEq",
-        favorites: "viewFavorites",
-        settings: "viewSettings"
-      }[viewName] || "viewHome";
-
-      document.getElementById(targetId).classList.add("active");
-    }
-
-    document.querySelectorAll(".rail-btn[data-view]").forEach((btn) => {
-      btn.addEventListener("click", () => switchView(btn.dataset.view));
-    });
-
-    document.getElementById("btnOpenEqFromBanner").addEventListener("click", () => switchView("eq"));
-    document.getElementById("btnGoEqLink").addEventListener("click", () => switchView("eq"));
-
-    // Persistencia Client ID
+    // Persistencia Client ID (prioriza el Client ID configurado para GitHub Pages)
     try {
-      clientIdInput.value = localStorage.getItem("gd_client_id") || DEFAULT_CLIENT_ID;
-      if (!localStorage.getItem("gd_client_id")) {
+      const savedId = localStorage.getItem("gd_client_id");
+      if (!savedId || savedId === "744013349856-n4n9tj0vaed4ap33gpmns3lb9924qi5d.apps.googleusercontent.com") {
         localStorage.setItem("gd_client_id", DEFAULT_CLIENT_ID);
+        clientIdInput.value = DEFAULT_CLIENT_ID;
+      } else {
+        clientIdInput.value = savedId;
       }
     } catch (_) {
       clientIdInput.value = DEFAULT_CLIENT_ID;
@@ -1545,11 +1506,37 @@
       try {
         localStorage.setItem("gd_client_id", val);
       } catch (_) {}
-      setStatus("Client ID guardado");
-      showToast("Client ID guardado correctamente.");
+      setStatus("ID Guardado");
+      showToast("Client ID guardado en el navegador.");
     });
 
-    // Canvas responsivo
+    // Navegación entre vistas del panel derecho
+    const viewMap = {
+      home: { el: document.getElementById("viewHome"), title: "Home" },
+      eq: { el: document.getElementById("viewEq"), title: "EQ & Pro FX" },
+      favorites: { el: document.getElementById("viewFavorites"), title: "Favorites" },
+      settings: { el: document.getElementById("viewSettings"), title: "OAuth Settings" }
+    };
+
+    function switchView(viewKey) {
+      Object.entries(viewMap).forEach(([key, item]) => {
+        item.el.classList.toggle("active", key === viewKey);
+      });
+      document.getElementById("viewHeading").textContent = viewMap[viewKey].title;
+      document.querySelectorAll(".rail-btn[data-view]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.view === viewKey);
+      });
+      if (viewKey === "favorites") renderFavorites();
+    }
+
+    document.querySelectorAll(".rail-btn[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
+    });
+
+    document.getElementById("btnOpenEqFromBanner").addEventListener("click", () => switchView("eq"));
+    document.getElementById("btnGoEqLink").addEventListener("click", () => switchView("eq"));
+
+    // --- Canvas Responsivo ---
     function resizeCanvas() {
       const rect = canvasWrapper.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
@@ -1561,27 +1548,26 @@
     window.addEventListener("resize", resizeCanvas);
     window.addEventListener("load", () => {
       resizeCanvas();
-      drawSpectrum();
+      switchView("home");
+      updateScrubberFill(0);
+      drawVisualizer();
+      if (window.location.protocol === "file:") {
+        showToast("Modo archivo local detectado: usa 'Cargar Carpeta' o abre desde https://unicorndust01.github.io/drive_music_eq_studio/ para Google Drive.");
+      }
     });
 
-    // --- Web Audio API Graph ---
+    // --- Grafo de Audio Web Audio API (10-Band EQ + Pro Sound FX Suite) ---
     let audioCtx = null;
+    let preampGain = null;
     let filters = [];
     let xBassFilter = null;
-    let wideInput = null;
-    let wideDryGain = null;
     let wideSideGain = null;
-    let wideOutput = null;
-    let reverbInput = null;
-    let reverbDryGain = null;
     let reverbWetGain = null;
     let convolverNode = null;
-    let reverbOutput = null;
-    let compInput = null;
     let compNode = null;
     let compBypassGain = null;
     let compWetGain = null;
-    let compOutput = null;
+    let safetyLimiter = null;
     let analyser = null;
     let masterGain = null;
     let sourceCreated = false;
@@ -1616,110 +1602,124 @@
 
     function initAudioGraph() {
       if (audioCtx) return;
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      audioCtx = new AudioContextClass();
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContextClass();
 
-      if (!sourceCreated) {
-        const source = audioCtx.createMediaElementSource(audioEl);
+        if (!sourceCreated) {
+          const source = audioCtx.createMediaElementSource(audioEl);
 
-        let prevNode = source;
-        filters = FREQUENCIES.map((freq, idx) => {
-          const filter = audioCtx.createBiquadFilter();
-          filter.frequency.value = freq;
-          filter.Q.value = 1.25;
-          if (idx === 0) filter.type = "lowshelf";
-          else if (idx === FREQUENCIES.length - 1) filter.type = "highshelf";
-          else filter.type = "peaking";
+          // Pre-Amp automático (Auto-Headroom) para evitar saturación y bombeo en masters comerciales
+          preampGain = audioCtx.createGain();
+          preampGain.gain.value = 1.0;
+          source.connect(preampGain);
 
-          prevNode.connect(filter);
-          prevNode = filter;
-          return filter;
-        });
+          let prevNode = preampGain;
 
-        xBassFilter = audioCtx.createBiquadFilter();
-        xBassFilter.type = "lowshelf";
+          filters = FREQUENCIES.map((freq, idx) => {
+            const filter = audioCtx.createBiquadFilter();
+            filter.frequency.value = freq;
+            filter.Q.value = 1.25;
+            if (idx === 0) filter.type = "lowshelf";
+            else if (idx === FREQUENCIES.length - 1) filter.type = "highshelf";
+            else filter.type = "peaking";
+
+            prevNode.connect(filter);
+            prevNode = filter;
+            return filter;
+          });
+
+          // Compressor / AGC musical (knee suave y tiempos naturales para evitar pumping)
+          const compInput = audioCtx.createGain();
+          const compOutput = audioCtx.createGain();
+          compBypassGain = audioCtx.createGain();
+          compWetGain = audioCtx.createGain();
+          compNode = audioCtx.createDynamicsCompressor();
+          compNode.threshold.value = fxState.compThresh;
+          compNode.knee.value = 18;
+          compNode.ratio.value = fxState.compRatio;
+          compNode.attack.value = 0.025;
+          compNode.release.value = 0.28;
+
+          reverbOutput.connect(compInput);
+          compInput.connect(compBypassGain);
+          compBypassGain.gain.value = fxState.compEnabled ? 0 : 1;
+          compBypassGain.connect(compOutput);
+
+          compInput.connect(compNode);
+          compNode.connect(compWetGain);
+          compWetGain.gain.value = fxState.compEnabled ? 1 : 0;
+          compWetGain.connect(compOutput);
+
+          // Limitador transparente de seguridad (-0.5 dBFS) para evitar clipping digital sin bombeo
+          safetyLimiter = audioCtx.createDynamicsCompressor();
+          safetyLimiter.threshold.value = -0.8;
+          safetyLimiter.knee.value = 6;
+          safetyLimiter.ratio.value = 12;
+          safetyLimiter.attack.value = 0.005;
+          safetyLimiter.release.value = 0.12;
+
+          masterGain = audioCtx.createGain();
+          masterGain.gain.value = parseFloat(volumeSlider.value);
+
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          analyser.smoothingTimeConstant = 0.84;
+
+          compOutput.connect(safetyLimiter);
+          safetyLimiter.connect(masterGain);
+          masterGain.connect(analyser);
+          analyser.connect(audioCtx.destination);
+          sourceCreated = true;
+          updateAutoHeadroom();
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    // Calcula el margen dinámico (Auto-Headroom) según el refuerzo positivo del EQ y X-Bass
+    function updateAutoHeadroom() {
+      if (!preampGain || !audioCtx) return;
+      let maxPositiveDb = 0;
+      bandSliders.forEach((s) => {
+        const val = parseFloat(s.value) || 0;
+        if (val > maxPositiveDb) maxPositiveDb = val;
+      });
+      const xBassBoostDb = fxState.xBassEnabled ? fxState.xBassGain * 0.75 : 0;
+      const totalBoostDb = Math.max(maxPositiveDb * 0.72, xBassBoostDb);
+      const attenuationDb = -Math.min(10, totalBoostDb);
+      const targetLinearGain = Math.pow(10, attenuationDb / 20);
+      preampGain.gain.setTargetAtTime(targetLinearGain, audioCtx.currentTime, 0.03);
+    }
+
+    function syncFxNodes() {
+      if (!audioCtx) return;
+      if (xBassFilter) {
         xBassFilter.frequency.value = fxState.xBassFreq;
         xBassFilter.gain.value = fxState.xBassEnabled ? fxState.xBassGain : 0;
-        prevNode.connect(xBassFilter);
-
-        wideInput = audioCtx.createGain();
-        wideOutput = audioCtx.createGain();
-        wideDryGain = audioCtx.createGain();
-        wideSideGain = audioCtx.createGain();
-
-        const splitter = audioCtx.createChannelSplitter(2);
-        const merger = audioCtx.createChannelMerger(2);
-        const invLeft = audioCtx.createGain();
-        const invRight = audioCtx.createGain();
-        invLeft.gain.value = -1;
-        invRight.gain.value = -1;
-
-        xBassFilter.connect(wideInput);
-        wideInput.connect(wideDryGain);
-        wideDryGain.gain.value = 1;
-        wideDryGain.connect(wideOutput);
-
-        wideInput.connect(splitter);
-        splitter.connect(merger, 0, 0);
-        splitter.connect(invRight, 1);
-        invRight.connect(merger, 0, 1);
-
-        splitter.connect(merger, 1, 1);
-        splitter.connect(invLeft, 0);
-        invLeft.connect(merger, 0, 0);
-
-        merger.connect(wideSideGain);
+      }
+      if (wideSideGain) {
         wideSideGain.gain.value = fxState.xWideEnabled ? fxState.xWideAmount * 0.7 : 0;
-        wideSideGain.connect(wideOutput);
-
-        reverbInput = audioCtx.createGain();
-        reverbOutput = audioCtx.createGain();
-        reverbDryGain = audioCtx.createGain();
-        reverbWetGain = audioCtx.createGain();
-        convolverNode = audioCtx.createConvolver();
-        convolverNode.buffer = createImpulseResponse(audioCtx, fxState.reverbDecay, 2.5);
-
-        wideOutput.connect(reverbInput);
-        reverbInput.connect(reverbDryGain);
-        reverbDryGain.gain.value = 1;
-        reverbDryGain.connect(reverbOutput);
-
-        reverbInput.connect(convolverNode);
-        convolverNode.connect(reverbWetGain);
+      }
+      if (reverbWetGain) {
         reverbWetGain.gain.value = fxState.reverbEnabled ? fxState.reverbMix : 0;
-        reverbWetGain.connect(reverbOutput);
-
-        compInput = audioCtx.createGain();
-        compOutput = audioCtx.createGain();
-        compBypassGain = audioCtx.createGain();
-        compWetGain = audioCtx.createGain();
-        compNode = audioCtx.createDynamicsCompressor();
+      }
+      if (convolverNode) {
+        convolverNode.buffer = createImpulseResponse(audioCtx, fxState.reverbDecay, 2.5);
+      }
+      if (compNode) {
         compNode.threshold.value = fxState.compThresh;
         compNode.ratio.value = fxState.compRatio;
-        compNode.attack.value = 0.01;
-        compNode.release.value = 0.2;
-
-        reverbOutput.connect(compInput);
-        compInput.connect(compBypassGain);
+      }
+      if (compBypassGain && compWetGain) {
         compBypassGain.gain.value = fxState.compEnabled ? 0 : 1;
-        compBypassGain.connect(compOutput);
-
-        compInput.connect(compNode);
-        compNode.connect(compWetGain);
         compWetGain.gain.value = fxState.compEnabled ? 1 : 0;
-        compWetGain.connect(compOutput);
-
-        masterGain = audioCtx.createGain();
-        masterGain.gain.value = parseFloat(volumeSlider.value);
-
-        analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0.82;
-
-        compOutput.connect(masterGain);
-        masterGain.connect(analyser);
-        analyser.connect(audioCtx.destination);
-        sourceCreated = true;
+      }
+      updateAutoHeadroom();
+    }
+      } catch (err) {
+        console.error(err);
       }
     }
 
@@ -1748,7 +1748,7 @@
       }
     }
 
-    // Construir EQ de 10 bandas
+    // Construir 10 bandas EQ
     const eqContainer = document.getElementById("eqBandsContainer");
     const bandSliders = [];
     const bandLabels = [];
@@ -1757,9 +1757,9 @@
       const col = document.createElement("div");
       col.className = "eq-col";
 
-      const dbSpan = document.createElement("span");
-      dbSpan.className = "db-val";
-      dbSpan.textContent = "0dB";
+      const dbLabel = document.createElement("span");
+      dbLabel.className = "eq-db";
+      dbLabel.textContent = "0dB";
 
       const slider = document.createElement("input");
       slider.type = "range";
@@ -1767,51 +1767,55 @@
       slider.max = "12";
       slider.step = "0.5";
       slider.value = "0";
+      slider.setAttribute("aria-label", `Banda ${freq} Hz`);
 
-      const hzSpan = document.createElement("span");
-      hzSpan.className = "eq-hz";
-      hzSpan.textContent = freq >= 1000 ? `${freq / 1000}k` : `${freq}`;
+      const hzLabel = document.createElement("span");
+      hzLabel.className = "eq-hz";
+      hzLabel.textContent = freq >= 1000 ? `${freq / 1000}k` : `${freq}`;
 
       slider.addEventListener("input", () => {
         initAudioGraph();
         const val = parseFloat(slider.value);
-        dbSpan.textContent = `${val > 0 ? "+" : ""}${val}dB`;
+        dbLabel.textContent = `${val > 0 ? "+" : ""}${val}dB`;
         if (filters[i]) filters[i].gain.value = val;
-        activePresetBadge.textContent = "EQ: Manual";
+        updateAutoHeadroom();
+        document.getElementById("activePresetBadge").textContent = "EQ: Custom";
       });
 
-      col.append(dbSpan, slider, hzSpan);
+      col.append(dbLabel, slider, hzLabel);
       eqContainer.appendChild(col);
       bandSliders.push(slider);
-      bandLabels.push(dbSpan);
+      bandLabels.push(dbLabel);
     });
 
-    function applyEqValues(values) {
+    function applyEqValues(values, labelText) {
       values.forEach((val, i) => {
         bandSliders[i].value = val;
         bandLabels[i].textContent = `${val > 0 ? "+" : ""}${val}dB`;
         if (filters[i]) filters[i].gain.value = val;
       });
+      updateAutoHeadroom();
+      if (labelText) {
+        document.getElementById("activePresetBadge").textContent = `EQ: ${labelText}`;
+      }
     }
 
     document.getElementById("presetSelect").addEventListener("change", (e) => {
       initAudioGraph();
-      const key = e.target.value;
-      applyEqValues(PRESETS[key] || PRESETS.flat);
-      const labelText = e.target.options[e.target.selectedIndex].text.replace(/^.*:\s*/, "");
-      activePresetBadge.textContent = `EQ: ${labelText}`;
-      setStatus(`EQ: ${labelText}`);
+      const label = e.target.options[e.target.selectedIndex].text.replace(/^Aparato:\s*|^Género:\s*/i, "");
+      applyEqValues(PRESETS[e.target.value] || PRESETS.flat, label);
     });
 
     document.getElementById("btnResetEq").addEventListener("click", () => {
       document.getElementById("presetSelect").value = "flat";
-      applyEqValues(PRESETS.flat);
-      activePresetBadge.textContent = "EQ: Flat";
-      setStatus("EQ Plano");
+      applyEqValues(PRESETS.flat, "Flat");
     });
 
-    // FX Controls
+    // Controles FX Suite
     const toggleXBassBtn = document.getElementById("toggleXBass");
+    const sliderXBassGain = document.getElementById("sliderXBassGain");
+    const sliderXBassFreq = document.getElementById("sliderXBassFreq");
+
     toggleXBassBtn.addEventListener("click", () => {
       initAudioGraph();
       fxState.xBassEnabled = !fxState.xBassEnabled;
@@ -1820,19 +1824,21 @@
       syncFxNodes();
     });
 
-    document.getElementById("sliderXBassGain").addEventListener("input", (e) => {
-      fxState.xBassGain = parseFloat(e.target.value);
+    sliderXBassGain.addEventListener("input", () => {
+      fxState.xBassGain = parseFloat(sliderXBassGain.value);
       document.getElementById("valXBassGain").textContent = `+${fxState.xBassGain.toFixed(1)} dB`;
       syncFxNodes();
     });
 
-    document.getElementById("sliderXBassFreq").addEventListener("input", (e) => {
-      fxState.xBassFreq = parseInt(e.target.value, 10);
+    sliderXBassFreq.addEventListener("input", () => {
+      fxState.xBassFreq = parseInt(sliderXBassFreq.value, 10);
       document.getElementById("valXBassFreq").textContent = `${fxState.xBassFreq} Hz`;
       syncFxNodes();
     });
 
     const toggleXWideBtn = document.getElementById("toggleXWide");
+    const sliderXWide = document.getElementById("sliderXWide");
+
     toggleXWideBtn.addEventListener("click", () => {
       initAudioGraph();
       fxState.xWideEnabled = !fxState.xWideEnabled;
@@ -1841,14 +1847,17 @@
       syncFxNodes();
     });
 
-    document.getElementById("sliderXWide").addEventListener("input", (e) => {
-      const pct = parseInt(e.target.value, 10);
+    sliderXWide.addEventListener("input", () => {
+      const pct = parseInt(sliderXWide.value, 10);
       fxState.xWideAmount = pct / 100;
       document.getElementById("valXWide").textContent = `${pct}%`;
       syncFxNodes();
     });
 
     const toggleReverbBtn = document.getElementById("toggleReverb");
+    const sliderReverbMix = document.getElementById("sliderReverbMix");
+    const sliderReverbDecay = document.getElementById("sliderReverbDecay");
+
     toggleReverbBtn.addEventListener("click", () => {
       initAudioGraph();
       fxState.reverbEnabled = !fxState.reverbEnabled;
@@ -1857,20 +1866,23 @@
       syncFxNodes();
     });
 
-    document.getElementById("sliderReverbMix").addEventListener("input", (e) => {
-      const pct = parseInt(e.target.value, 10);
+    sliderReverbMix.addEventListener("input", () => {
+      const pct = parseInt(sliderReverbMix.value, 10);
       fxState.reverbMix = pct / 100;
       document.getElementById("valReverbMix").textContent = `${pct}%`;
       syncFxNodes();
     });
 
-    document.getElementById("sliderReverbDecay").addEventListener("input", (e) => {
-      fxState.reverbDecay = parseFloat(e.target.value);
+    sliderReverbDecay.addEventListener("input", () => {
+      fxState.reverbDecay = parseFloat(sliderReverbDecay.value);
       document.getElementById("valReverbDecay").textContent = `${fxState.reverbDecay.toFixed(1)} s`;
       syncFxNodes();
     });
 
     const toggleCompBtn = document.getElementById("toggleComp");
+    const sliderCompThresh = document.getElementById("sliderCompThresh");
+    const sliderCompRatio = document.getElementById("sliderCompRatio");
+
     toggleCompBtn.addEventListener("click", () => {
       initAudioGraph();
       fxState.compEnabled = !fxState.compEnabled;
@@ -1879,14 +1891,14 @@
       syncFxNodes();
     });
 
-    document.getElementById("sliderCompThresh").addEventListener("input", (e) => {
-      fxState.compThresh = parseFloat(e.target.value);
+    sliderCompThresh.addEventListener("input", () => {
+      fxState.compThresh = parseFloat(sliderCompThresh.value);
       document.getElementById("valCompThresh").textContent = `${fxState.compThresh} dB`;
       syncFxNodes();
     });
 
-    document.getElementById("sliderCompRatio").addEventListener("input", (e) => {
-      fxState.compRatio = parseFloat(e.target.value);
+    sliderCompRatio.addEventListener("input", () => {
+      fxState.compRatio = parseFloat(sliderCompRatio.value);
       document.getElementById("valCompRatio").textContent = `${fxState.compRatio.toFixed(1)}:1`;
       syncFxNodes();
     });
@@ -1920,27 +1932,27 @@
 
       toggleXBassBtn.textContent = "OFF";
       toggleXBassBtn.classList.remove("on");
-      document.getElementById("sliderXBassGain").value = 6;
-      document.getElementById("sliderXBassFreq").value = 95;
+      sliderXBassGain.value = 6;
+      sliderXBassFreq.value = 95;
       document.getElementById("valXBassGain").textContent = "+6.0 dB";
       document.getElementById("valXBassFreq").textContent = "95 Hz";
 
       toggleXWideBtn.textContent = "OFF";
       toggleXWideBtn.classList.remove("on");
-      document.getElementById("sliderXWide").value = 50;
+      sliderXWide.value = 50;
       document.getElementById("valXWide").textContent = "50%";
 
       toggleReverbBtn.textContent = "OFF";
       toggleReverbBtn.classList.remove("on");
-      document.getElementById("sliderReverbMix").value = 25;
-      document.getElementById("sliderReverbDecay").value = 1.8;
+      sliderReverbMix.value = 25;
+      sliderReverbDecay.value = 1.8;
       document.getElementById("valReverbMix").textContent = "25%";
       document.getElementById("valReverbDecay").textContent = "1.8 s";
 
       toggleCompBtn.textContent = "OFF";
       toggleCompBtn.classList.remove("on");
-      document.getElementById("sliderCompThresh").value = -18;
-      document.getElementById("sliderCompRatio").value = 4;
+      sliderCompThresh.value = -18;
+      sliderCompRatio.value = 4;
       document.getElementById("valCompThresh").textContent = "-18 dB";
       document.getElementById("valCompRatio").textContent = "4.0:1";
 
@@ -1948,98 +1960,77 @@
       syncFxNodes();
     });
 
-    // Visualizador orgánico moderno: anillo radial de energía + ondas aurora fluidas
-    let vizPhase = 0;
-    let smoothBass = 0;
-    let smoothHigh = 0;
-
-    function drawSpectrum() {
-      requestAnimationFrame(drawSpectrum);
-      const w = canvasWrapper.clientWidth || 320;
+    // --- Visualizador Moderno: Anillo Radial de Energía + Ondas Aurora Fluidas ---
+    let visualPhase = 0;
+    function drawVisualizer() {
+      requestAnimationFrame(drawVisualizer);
+      const w = canvasWrapper.clientWidth || 340;
       const h = canvasWrapper.clientHeight || 215;
-      ctx.clearRect(0, 0, w, h);
-
       const cx = w / 2;
-      const cy = h / 2 - 4;
-      vizPhase += 0.025;
+      const cy = h / 2 + 4;
+      visualPhase += 0.025;
+
+      ctx.clearRect(0, 0, w, h);
 
       let bassEnergy = 0;
       let midEnergy = 0;
       let highEnergy = 0;
-      let freqData = null;
+      let dataArray = null;
 
       if (analyser) {
         const bufferLength = analyser.frequencyBinCount;
-        freqData = new Uint8Array(bufferLength);
-        analyser.getByteFrequencyData(freqData);
+        dataArray = new Uint8Array(bufferLength);
+        analyser.getByteFrequencyData(dataArray);
 
-        // Calcular energía por rango de frecuencia
-        let bSum = 0;
-        let mSum = 0;
-        let hSum = 0;
-        for (let i = 0; i < 8; i++) bSum += freqData[i];
-        for (let i = 8; i < 36; i++) mSum += freqData[i];
-        for (let i = 36; i < 80; i++) hSum += freqData[i];
+        for (let i = 0; i < 10; i++) bassEnergy += dataArray[i];
+        bassEnergy = (bassEnergy / (10 * 255));
 
-        bassEnergy = bSum / (8 * 255);
-        midEnergy = mSum / (28 * 255);
-        highEnergy = hSum / (44 * 255);
+        for (let i = 10; i < 45; i++) midEnergy += dataArray[i];
+        midEnergy = (midEnergy / (35 * 255));
+
+        for (let i = 45; i < 95; i++) highEnergy += dataArray[i];
+        highEnergy = (highEnergy / (50 * 255));
       }
 
-      // Suavizado para evitar saltos bruscos
-      smoothBass += (bassEnergy - smoothBass) * 0.18;
-      smoothHigh += (highEnergy - smoothHigh) * 0.22;
-
-      const baseRadius = Math.min(w, h) * 0.22;
-      const pulseRadius = baseRadius + smoothBass * 26;
-
-      // Resplandor ambiental de fondo que respira con los subgraves
-      const ambientGlow = ctx.createRadialGradient(cx, cy, 6, cx, cy, pulseRadius * 2.1);
-      ambientGlow.addColorStop(0, `rgba(232, 121, 249, ${0.28 + smoothBass * 0.35})`);
-      ambientGlow.addColorStop(0.5, `rgba(192, 132, 252, ${0.14 + midEnergy * 0.2})`);
-      ambientGlow.addColorStop(1, "rgba(56, 189, 248, 0)");
-      ctx.fillStyle = ambientGlow;
+      // Halo ambiental pulsante según los subgraves
+      const pulseRadius = 56 + bassEnergy * 38;
+      const ambientGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, pulseRadius * 1.45);
+      ambientGrad.addColorStop(0, `rgba(232, 121, 249, ${0.22 + bassEnergy * 0.32})`);
+      ambientGrad.addColorStop(0.55, `rgba(56, 189, 248, ${0.12 + midEnergy * 0.2})`);
+      ambientGrad.addColorStop(1, "rgba(17, 14, 29, 0)");
+      ctx.fillStyle = ambientGrad;
       ctx.beginPath();
-      ctx.arc(cx, cy, pulseRadius * 2.1, 0, Math.PI * 2);
+      ctx.arc(cx, cy, pulseRadius * 1.45, 0, Math.PI * 2);
       ctx.fill();
 
-      // Ondas fluidas estilo aurora en capas
+      // Dos ondas aurora fluidas cruzando el fondo
       const waveConfigs = [
-        { amp: 14 + smoothBass * 28, freq: 0.018, speed: 1.1, color: "rgba(192, 132, 252, 0.42)", width: 2.2, yOff: 12 },
-        { amp: 11 + midEnergy * 24,  freq: 0.024, speed: -1.4, color: "rgba(232, 121, 249, 0.48)", width: 2.0, yOff: 16 },
-        { amp: 9 + smoothHigh * 22,  freq: 0.032, speed: 1.8, color: "rgba(56, 189, 248, 0.45)", width: 1.8, yOff: 20 }
+        { amp: 14 + bassEnergy * 26, freq: 0.018, speed: 1.2, color: "rgba(192, 132, 252, 0.35)" },
+        { amp: 10 + highEnergy * 22, freq: 0.026, speed: -1.6, color: "rgba(56, 189, 248, 0.32)" }
       ];
 
-      waveConfigs.forEach((wc) => {
-        ctx.save();
+      waveConfigs.forEach((cfg) => {
         ctx.beginPath();
-        const baseY = h * 0.68 + wc.yOff;
-        for (let x = 0; x <= w; x += 4) {
-          const normX = x / w;
-          const envelope = Math.sin(normX * Math.PI);
-          const y = baseY + Math.sin(x * wc.freq + vizPhase * wc.speed) * wc.amp * envelope;
+        for (let x = 0; x <= w; x += 6) {
+          const y = cy + Math.sin(x * cfg.freq + visualPhase * cfg.speed) * cfg.amp * Math.sin((x / w) * Math.PI);
           if (x === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
-        ctx.strokeStyle = wc.color;
-        ctx.lineWidth = wc.width;
-        ctx.shadowColor = wc.color;
-        ctx.shadowBlur = 10;
+        ctx.strokeStyle = cfg.color;
+        ctx.lineWidth = 2;
         ctx.stroke();
-        ctx.restore();
       });
 
-      // Anillo radial orgánico deformado por el espectro en tiempo real
+      // Anillo radial orgánico de 72 puntos
       const points = 72;
-      ctx.save();
+      const baseR = 44 + bassEnergy * 14;
       ctx.beginPath();
       for (let i = 0; i <= points; i++) {
-        const angle = (i / points) * Math.PI * 2;
-        const binIdx = freqData ? Math.floor(((i % points) / points) * 64) : 0;
-        const binVal = freqData ? freqData[binIdx] / 255 : 0;
-        const organicWave = Math.sin(angle * 4 + vizPhase * 1.6) * (3 + smoothHigh * 7);
-        const r = pulseRadius + binVal * 22 + organicWave;
-
+        const idx = i % points;
+        const angle = (idx / points) * Math.PI * 2 - Math.PI / 2;
+        const binIdx = Math.floor((idx / points) * 80);
+        const val = dataArray ? (dataArray[binIdx] / 255) : (0.06 + 0.04 * Math.sin(angle * 3 + visualPhase));
+        const r = baseR + val * 28;
         const px = cx + Math.cos(angle) * r;
         const py = cy + Math.sin(angle) * r;
         if (i === 0) ctx.moveTo(px, py);
@@ -2047,71 +2038,79 @@
       }
       ctx.closePath();
 
-      const ringGrad = ctx.createLinearGradient(cx - pulseRadius, cy - pulseRadius, cx + pulseRadius, cy + pulseRadius);
-      ringGrad.addColorStop(0, "#c084fc");
+      const ringGrad = ctx.createLinearGradient(cx - 70, cy - 70, cx + 70, cy + 70);
+      ringGrad.addColorStop(0, "#e9d5ff");
       ringGrad.addColorStop(0.5, "#e879f9");
       ringGrad.addColorStop(1, "#38bdf8");
-
       ctx.strokeStyle = ringGrad;
-      ctx.lineWidth = 2.8;
-      ctx.shadowColor = "rgba(232, 121, 249, 0.65)";
-      ctx.shadowBlur = 14;
+      ctx.lineWidth = 2.6;
       ctx.stroke();
 
-      // Núcleo interior translúcido
-      const coreGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, pulseRadius * 0.88);
-      coreGrad.addColorStop(0, "rgba(56, 189, 248, 0.25)");
-      coreGrad.addColorStop(0.7, "rgba(192, 132, 252, 0.14)");
-      coreGrad.addColorStop(1, "rgba(27, 24, 41, 0.05)");
-      ctx.fillStyle = coreGrad;
+      // Núcleo central limpio con icono de audio
+      ctx.beginPath();
+      ctx.arc(cx, cy, 34 + bassEnergy * 6, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(17, 14, 29, 0.88)";
       ctx.fill();
-      ctx.restore();
+      ctx.strokeStyle = "rgba(233, 213, 255, 0.25)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
 
-      if (!analyser) {
-        ctx.fillStyle = "rgba(233, 213, 255, 0.72)";
-        ctx.font = "600 12px Inter, system-ui, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("Listo para reproducir", cx, h - 14);
-      }
+      // Tres barras minimalistas animadas en el centro del núcleo
+      const coreBars = [
+        0.35 + bassEnergy * 0.65,
+        0.45 + midEnergy * 0.55,
+        0.3 + highEnergy * 0.7
+      ];
+      coreBars.forEach((level, idx) => {
+        const bh = 8 + level * 16;
+        const bx = cx - 9 + idx * 7;
+        ctx.fillStyle = idx === 1 ? "#e879f9" : "#38bdf8";
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(bx, cy - bh / 2, 4, bh, 2);
+        } else {
+          ctx.rect(bx, cy - bh / 2, 4, bh);
+        }
+        ctx.fill();
+      });
     }
 
-    // --- Google Drive OAuth ---
-    function triggerGoogleDriveLogin() {
-      if (window.location.protocol === "file:") {
-        showToast("Abriste el archivo con doble clic (file://). Para conectar Google Drive ábrelo desde http://localhost:5500, o usa 'Cargar Carpeta' para tu música local.");
-        return;
-      }
-
+    // --- Google Drive OAuth 2.0 ---
+    function startDriveLogin() {
       const clientId = clientIdInput.value.trim() || DEFAULT_CLIENT_ID;
       if (!window.google || !google.accounts || !google.accounts.oauth2) {
-        showToast("Cargando servicios de Google... intenta de nuevo en 1 segundo.");
+        showToast("Cargando librería de Google Identity... intenta de nuevo en 1 segundo.");
         return;
       }
 
-      const tokenClient = google.accounts.oauth2.initTokenClient({
-        client_id: clientId,
-        scope: "https://www.googleapis.com/auth/drive.readonly",
-        callback: async (tokenResponse) => {
-          if (tokenResponse.error) {
-            setStatus("Error OAuth");
-            showToast(`No se pudo iniciar sesión en Google (${tokenResponse.error}).`);
-            return;
+      try {
+        const tokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: clientId,
+          scope: "https://www.googleapis.com/auth/drive.readonly",
+          callback: async (tokenResponse) => {
+            if (tokenResponse.error) {
+              setStatus("Error OAuth");
+              showToast(`Error de autenticación (${tokenResponse.error}). Revisa que https://unicorndust01.github.io esté autorizado en Google Cloud Console.`);
+              return;
+            }
+            driveAccessToken = tokenResponse.access_token;
+            setStatus("Drive Conectado");
+            await fetchDriveAudioFiles();
           }
-          driveAccessToken = tokenResponse.access_token;
-          setStatus("Drive Conectado");
-          await fetchDriveAudioFiles();
-        }
-      });
-
-      tokenClient.requestAccessToken({ prompt: "consent" });
+        });
+        tokenClient.requestAccessToken({ prompt: "consent" });
+      } catch (err) {
+        console.error(err);
+        showToast("No se pudo iniciar sesión en Google Drive.");
+      }
     }
 
-    document.getElementById("btnLoginDrive").addEventListener("click", triggerGoogleDriveLogin);
-    document.getElementById("railDriveBtn").addEventListener("click", triggerGoogleDriveLogin);
-    document.getElementById("btnTestDriveFromSettings").addEventListener("click", triggerGoogleDriveLogin);
+    document.getElementById("btnLoginDrive").addEventListener("click", startDriveLogin);
+    document.getElementById("railDriveBtn").addEventListener("click", startDriveLogin);
+    document.getElementById("btnTestDriveFromSettings").addEventListener("click", startDriveLogin);
 
     async function fetchDriveAudioFiles() {
-      setStatus("Buscando audio...");
+      setStatus("Sincronizando...");
       try {
         let allFiles = [];
         let pageToken = "";
@@ -2131,19 +2130,21 @@
           pageToken = data.nextPageToken || "";
         } while (pageToken);
 
-        tracks = allFiles.map((f, idx) => ({
+        tracks = allFiles.map((f, i) => ({
           uid: `drive_${f.id}`,
           source: "drive",
           id: f.id,
-          name: f.name.replace(/\.[^/.]+$/, ""),
-          ext: (f.name.split(".").pop() || "AUDIO").toUpperCase(),
+          name: f.name,
           meta: f.size ? `${(f.size / (1024 * 1024)).toFixed(1)} MB` : "Drive",
-          grad: THUMB_GRADIENTS[idx % THUMB_GRADIENTS.length]
+          originTag: "Google Drive",
+          gradient: THUMB_GRADIENTS[i % THUMB_GRADIENTS.length]
         }));
 
-        rebuildShuffleQueue();
-        renderAllLists();
-        setStatus(`${tracks.length} en Drive`);
+        rebuildShuffleQueue(0);
+        renderPlaylist();
+        renderNextCards();
+        setStatus(`${tracks.length} pistas`);
+
         if (tracks.length > 0) {
           loadTrack(0, false);
         } else {
@@ -2152,34 +2153,34 @@
       } catch (err) {
         console.error(err);
         setStatus("Error Drive");
-        showToast("Error al leer los archivos de Google Drive.");
+        showToast("Error al listar archivos de Google Drive.");
       }
     }
 
-    // --- Carga de Carpeta o Archivos Locales ---
+    // --- Carga Local ---
     function handleLocalFiles(fileList) {
       const files = Array.from(fileList || []).filter(
         (f) => f.type.startsWith("audio/") || /\.(mp3|wav|flac|ogg|m4a|aac|opus)$/i.test(f.name)
       );
       if (!files.length) {
-        showToast("No se encontraron archivos de audio en la carpeta seleccionada.");
+        showToast("No se encontraron archivos de audio compatibles.");
         return;
       }
 
-      tracks = files.map((file, idx) => ({
-        uid: `local_${idx}_${file.name}`,
+      tracks = files.map((file, i) => ({
+        uid: `local_${file.name}_${file.size}_${i}`,
         source: "local",
         file,
-        name: file.name.replace(/\.[^/.]+$/, ""),
-        ext: (file.name.split(".").pop() || "AUDIO").toUpperCase(),
+        name: file.name,
         meta: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
-        grad: THUMB_GRADIENTS[idx % THUMB_GRADIENTS.length]
+        originTag: "Archivo Local",
+        gradient: THUMB_GRADIENTS[i % THUMB_GRADIENTS.length]
       }));
 
-      rebuildShuffleQueue();
-      switchView("home");
-      renderAllLists();
-      setStatus(`${tracks.length} locales`);
+      rebuildShuffleQueue(0);
+      renderPlaylist();
+      renderNextCards();
+      setStatus(`${tracks.length} pistas`);
       loadTrack(0, true);
     }
 
@@ -2187,9 +2188,9 @@
     document.getElementById("folderInputTop").addEventListener("change", (e) => handleLocalFiles(e.target.files));
     document.getElementById("filesInput").addEventListener("change", (e) => handleLocalFiles(e.target.files));
 
-    // --- Cola Aleatoria (Shuffle sin repeticiones ni bloqueos) ---
-    function rebuildShuffleQueue() {
-      const indices = tracks.map((_, i) => i).filter((i) => i !== currentIndex);
+    // --- Lógica de Shuffle sin repetición y actualización instantánea ---
+    function rebuildShuffleQueue(anchorIndex = currentIndex) {
+      const indices = tracks.map((_, i) => i).filter((i) => i !== anchorIndex);
       for (let i = indices.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [indices[i], indices[j]] = [indices[j], indices[i]];
@@ -2197,65 +2198,73 @@
       shuffleQueue = indices;
     }
 
-    function peekUpcomingIndices(count = 2) {
-      if (!tracks.length) return [];
+    function getNextIndex(step = 1) {
+      if (!tracks.length) return -1;
+      if (tracks.length === 1) return 0;
+
       if (isShuffle) {
-        if (shuffleQueue.length === 0 && tracks.length > 1) {
-          rebuildShuffleQueue();
+        if (!shuffleQueue.length) {
+          rebuildShuffleQueue(currentIndex);
         }
-        return shuffleQueue.slice(0, count);
+        const nextIdx = shuffleQueue.shift();
+        return typeof nextIdx === "number" ? nextIdx : (currentIndex + 1) % tracks.length;
       }
-      const res = [];
-      for (let step = 1; step <= Math.min(count, tracks.length); step++) {
-        res.push(currentIndex === -1 ? step - 1 : (currentIndex + step) % tracks.length);
-      }
-      return res;
+
+      return (currentIndex + step + tracks.length) % tracks.length;
     }
 
-    // --- Reproducción ---
-    function setPlayButtonState(playing) {
-      document.getElementById("iconPlay").style.display = playing ? "none" : "block";
-      document.getElementById("iconPause").style.display = playing ? "block" : "none";
+    function peekUpcomingIndices(count = 2) {
+      if (!tracks.length) return [];
+      if (tracks.length === 1) return [0];
+
+      if (isShuffle) {
+        if (!shuffleQueue.length) rebuildShuffleQueue(currentIndex);
+        return shuffleQueue.slice(0, count);
+      }
+
+      const list = [];
+      for (let step = 1; step <= Math.min(count, tracks.length - 1); step++) {
+        list.push((currentIndex + step) % tracks.length);
+      }
+      return list;
+    }
+
+    // --- Reproducción con actualización inmediata en vivo ---
+    function updatePlayPauseIcons(isPlaying) {
+      document.getElementById("iconPlay").style.display = isPlaying ? "none" : "block";
+      document.getElementById("iconPause").style.display = isPlaying ? "block" : "none";
     }
 
     async function loadTrack(index, autoPlay = true) {
       if (index < 0 || index >= tracks.length) return;
 
-      // Incrementar ID de carga y cancelar cualquier descarga previa de Drive en curso
-      const requestId = ++loadRequestId;
-      if (activeFetchController) {
-        activeFetchController.abort();
-        activeFetchController = null;
+      const reqId = ++loadRequestToken;
+      if (activeAbortController) {
+        activeAbortController.abort();
+        activeAbortController = null;
       }
 
-      // Pausar pista anterior y limpiar barra de progreso de inmediato
-      audioEl.pause();
-      setPlayButtonState(false);
+      currentIndex = index;
+      const track = tracks[index];
+
+      // Actualización visual inmediata antes de descargar/cargar audio
+      currentTrackTitle.textContent = track.name;
+      trackSourceLabel.textContent = `${track.originTag} · ${track.meta}`;
+      seekBar.value = 0;
       updateScrubberFill(0);
       currentTimeEl.textContent = "0:00";
       durationTimeEl.textContent = "0:00";
-
-      currentIndex = index;
-      if (isShuffle) {
-        shuffleQueue = shuffleQueue.filter((i) => i !== currentIndex);
-        if (shuffleQueue.length === 0 && tracks.length > 1) {
-          rebuildShuffleQueue();
-        }
-      }
-
-      const track = tracks[index];
-
-      // Actualizar título, origen, fila activa y tarjetas Next composition al instante
-      currentTrackTitle.textContent = track.name;
-      trackSourceLabel.textContent = track.source === "drive" ? `Google Drive · ${track.ext}` : `Archivo Local · ${track.ext}`;
       setStatus("Cargando...");
-      renderAllLists();
+      highlightActiveTrack();
+      renderNextCards();
+
+      audioEl.pause();
+      updatePlayPauseIcons(false);
 
       initAudioGraph();
       if (audioCtx && audioCtx.state === "suspended") {
         await audioCtx.resume();
       }
-      if (requestId !== loadRequestId) return;
 
       if (currentObjectUrl) {
         URL.revokeObjectURL(currentObjectUrl);
@@ -2265,40 +2274,39 @@
       try {
         if (track.source === "local") {
           currentObjectUrl = URL.createObjectURL(track.file);
+          if (reqId !== loadRequestToken) return;
           audioEl.src = currentObjectUrl;
         } else if (track.source === "drive") {
-          const controller = new AbortController();
-          activeFetchController = controller;
+          activeAbortController = new AbortController();
           const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, {
             headers: { Authorization: `Bearer ${driveAccessToken}` },
-            signal: controller.signal
+            signal: activeAbortController.signal
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const blob = await res.blob();
-          if (requestId !== loadRequestId) return;
+          if (reqId !== loadRequestToken) return;
           currentObjectUrl = URL.createObjectURL(blob);
           audioEl.src = currentObjectUrl;
         }
 
-        if (requestId !== loadRequestId) return;
         audioEl.playbackRate = parseFloat(sliderSpeed.value) || 1.0;
 
         if (autoPlay) {
           await audioEl.play();
-          if (requestId !== loadRequestId) return;
-          setPlayButtonState(true);
+          if (reqId !== loadRequestToken) return;
           setStatus("Reproduciendo");
+          updatePlayPauseIcons(true);
         } else {
-          setPlayButtonState(false);
           setStatus("Lista");
+          updatePlayPauseIcons(false);
         }
       } catch (err) {
         if (err && err.name === "AbortError") return;
-        if (requestId !== loadRequestId) return;
         console.error(err);
-        setPlayButtonState(false);
-        setStatus("Error audio");
-        showToast(`No se pudo reproducir "${track.name}".`);
+        if (reqId === loadRequestToken) {
+          setStatus("Error de audio");
+          updatePlayPauseIcons(false);
+        }
       }
     }
 
@@ -2307,53 +2315,49 @@
         return loadTrack(0, true);
       }
       if (!audioEl.src) {
-        showToast("Carga primero una carpeta de música o conecta Google Drive.");
+        showToast("Primero conecta Google Drive o carga una carpeta de música.");
         return;
       }
 
       initAudioGraph();
-      if (audioCtx && audioCtx.state === "suspended") {
-        await audioCtx.resume();
-      }
+      if (audioCtx && audioCtx.state === "suspended") await audioCtx.resume();
 
       if (audioEl.paused) {
         await audioEl.play();
-        setPlayButtonState(true);
+        updatePlayPauseIcons(true);
         setStatus("Reproduciendo");
       } else {
         audioEl.pause();
-        setPlayButtonState(false);
+        updatePlayPauseIcons(false);
         setStatus("Pausado");
       }
     });
 
-    function getNextIndex(step = 1) {
-      if (!tracks.length) return -1;
-      if (isShuffle) {
-        if (tracks.length === 1) return 0;
-        if (shuffleQueue.length === 0) {
-          rebuildShuffleQueue();
-        }
-        return shuffleQueue[0];
-      }
-      return (currentIndex + step + tracks.length) % tracks.length;
-    }
+    document.getElementById("btnNext").addEventListener("click", () => {
+      const nextIdx = getNextIndex(1);
+      if (nextIdx !== -1) loadTrack(nextIdx, true);
+    });
 
-    document.getElementById("btnNext").addEventListener("click", () => loadTrack(getNextIndex(1), true));
-    document.getElementById("btnPrev").addEventListener("click", () => loadTrack(getNextIndex(-1), true));
+    document.getElementById("btnPrev").addEventListener("click", () => {
+      const prevIdx = getNextIndex(-1);
+      if (prevIdx !== -1) loadTrack(prevIdx, true);
+    });
 
     document.getElementById("btnShuffle").addEventListener("click", (e) => {
       isShuffle = !isShuffle;
-      e.currentTarget.classList.toggle("is-on", isShuffle);
-      if (isShuffle) {
-        rebuildShuffleQueue();
-        setStatus("Aleatorio: ON");
+      const btn = e.currentTarget;
+      btn.classList.toggle("is-on", isShuffle);
+
+      if (isShuffle && tracks.length > 1) {
+        rebuildShuffleQueue(currentIndex);
         renderNextCards();
-        if (tracks.length > 1) {
-          loadTrack(getNextIndex(1), true);
+        const nextIdx = getNextIndex(1);
+        setStatus("Aleatorio: ON");
+        if (nextIdx !== -1) {
+          loadTrack(nextIdx, true);
         }
       } else {
-        setStatus("Aleatorio: OFF");
+        setStatus(isShuffle ? "Aleatorio: ON" : "Aleatorio: OFF");
         renderNextCards();
       }
     });
@@ -2369,7 +2373,8 @@
         audioEl.currentTime = 0;
         audioEl.play();
       } else {
-        loadTrack(getNextIndex(1), true);
+        const nextIdx = getNextIndex(1);
+        if (nextIdx !== -1) loadTrack(nextIdx, true);
       }
     });
 
@@ -2383,9 +2388,17 @@
     audioEl.addEventListener("timeupdate", () => {
       if (!audioEl.duration || isNaN(audioEl.duration)) return;
       const pct = (audioEl.currentTime / audioEl.duration) * 100;
+      seekBar.value = pct;
       updateScrubberFill(pct);
       currentTimeEl.textContent = formatTime(audioEl.currentTime);
       durationTimeEl.textContent = formatTime(audioEl.duration);
+    });
+
+    seekBar.addEventListener("input", () => {
+      const pct = parseFloat(seekBar.value) || 0;
+      updateScrubberFill(pct);
+      if (!audioEl.duration || isNaN(audioEl.duration)) return;
+      audioEl.currentTime = (pct / 100) * audioEl.duration;
     });
 
     function formatTime(sec) {
@@ -2394,140 +2407,122 @@
       return `${m}:${s < 10 ? "0" : ""}${s}`;
     }
 
-    // --- Renderizado de Next Composition, Biblioteca y Favoritos ---
+    // --- Tarjetas superiores "Next composition" ---
     function renderNextCards() {
       if (!tracks.length) return;
+      const upcoming = peekUpcomingIndices(2);
+      if (!upcoming.length) return;
+
       nextCardsContainer.innerHTML = "";
-
-      const candidates = peekUpcomingIndices(2);
-
-      candidates.forEach((idx, cardPos) => {
+      upcoming.forEach((idx, pos) => {
         const t = tracks[idx];
         const card = document.createElement("div");
         card.className = "next-card";
-        if (cardPos === 1) {
+        if (pos === 1) {
           card.style.background = "linear-gradient(135deg, #6d28d9, #be185d 65%, #0284c7)";
         }
 
-        const overlay = document.createElement("div");
-        overlay.className = "next-card-overlay";
-
-        const info = document.createElement("div");
-        info.className = "next-card-info";
-
-        const title = document.createElement("div");
-        title.className = "next-card-title";
-        title.textContent = t.name;
-
-        const sub = document.createElement("div");
-        sub.className = "next-card-sub";
-        sub.textContent = `${t.ext} · ${t.meta}`;
-
-        info.append(title, sub);
-
-        const playBtn = document.createElement("button");
-        playBtn.type = "button";
-        playBtn.className = "mini-play";
-        playBtn.textContent = "▶";
-
-        overlay.append(info, playBtn);
-        card.appendChild(overlay);
+        card.innerHTML = `
+          <div class="next-card-overlay">
+            <div class="next-card-info">
+              <div class="next-card-title">${t.name}</div>
+              <div class="next-card-sub">${t.originTag}</div>
+            </div>
+            <button type="button" class="mini-play" aria-label="Reproducir">▶</button>
+          </div>
+        `;
         card.addEventListener("click", () => loadTrack(idx, true));
         nextCardsContainer.appendChild(card);
       });
     }
 
+    // --- Renderizado de Biblioteca numerada (01, 02, 03...) ---
     function createTrackRowElement(t, idx, displayNumber) {
       const row = document.createElement("div");
       row.className = "track-row" + (idx === currentIndex ? " active" : "");
+      row.dataset.index = idx;
 
-      const numSpan = document.createElement("span");
-      numSpan.className = "track-num";
-      numSpan.textContent = String(displayNumber).padStart(2, "0");
+      const numStr = String(displayNumber).padStart(2, "0");
+      const initials = t.name.replace(/[^a-zA-Z0-9]/g, "").slice(0, 2).toUpperCase() || "♫";
+      const isLoved = favoriteIds.has(t.uid);
 
-      const thumb = document.createElement("div");
-      thumb.className = "track-thumb";
-      thumb.style.background = t.grad;
-      thumb.textContent = t.ext.slice(0, 3);
+      row.innerHTML = `
+        <span class="track-num">${numStr}</span>
+        <div class="track-thumb" style="background:${t.gradient};">${initials}</div>
+        <div class="track-main-info">
+          <div class="track-row-title">${t.name}</div>
+          <div class="track-row-sub">${t.originTag}</div>
+        </div>
+        <span class="track-size-col">${t.meta}</span>
+        <span class="track-origin-col">${t.source === "drive" ? "Cloud" : "Local"}</span>
+        <button type="button" class="fav-btn ${isLoved ? "loved" : ""}" title="Favorito" aria-label="Marcar favorito">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="${isLoved ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2.2">
+            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+          </svg>
+        </button>
+      `;
 
-      const mainInfo = document.createElement("div");
-      mainInfo.className = "track-main-info";
-
-      const titleDiv = document.createElement("div");
-      titleDiv.className = "track-row-title";
-      titleDiv.textContent = t.name;
-
-      const subDiv = document.createElement("div");
-      subDiv.className = "track-row-sub";
-      subDiv.textContent = t.source === "drive" ? "Google Drive" : "Carpeta Local";
-
-      mainInfo.append(titleDiv, subDiv);
-
-      const sizeCol = document.createElement("span");
-      sizeCol.className = "track-size-col";
-      sizeCol.textContent = t.meta;
-
-      const originCol = document.createElement("span");
-      originCol.className = "track-origin-col";
-      originCol.textContent = t.ext;
-
-      const favBtn = document.createElement("button");
-      favBtn.type = "button";
-      const isLoved = favorites.has(t.uid);
-      favBtn.className = "fav-btn" + (isLoved ? " loved" : "");
-      favBtn.title = "Favorito";
-      favBtn.innerHTML = isLoved ? "♥" : "♡";
-      favBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (favorites.has(t.uid)) favorites.delete(t.uid);
-        else favorites.add(t.uid);
-        renderAllLists();
+      row.addEventListener("click", (e) => {
+        if (e.target.closest(".fav-btn")) {
+          e.stopPropagation();
+          if (favoriteIds.has(t.uid)) favoriteIds.delete(t.uid);
+          else favoriteIds.add(t.uid);
+          renderPlaylist();
+          if (viewMap.favorites.el.classList.contains("active")) renderFavorites();
+          return;
+        }
+        loadTrack(idx, true);
       });
 
-      row.append(numSpan, thumb, mainInfo, sizeCol, originCol, favBtn);
-      row.addEventListener("click", () => loadTrack(idx, true));
       return row;
     }
 
-    function renderAllLists() {
+    function renderPlaylist() {
       const query = searchInput.value.trim().toLowerCase();
-      trackCountEl.textContent = tracks.length;
-      renderNextCards();
-
-      // Lista principal
       playlistEl.innerHTML = "";
+      trackCountEl.textContent = tracks.length;
+
       if (!tracks.length) {
-        playlistEl.innerHTML = `
-          <div class="empty-library">
-            Tu biblioteca está vacía.<br />
-            Haz clic en <strong>Conectar Drive</strong> (bajo <code>http://localhost:5500</code>) o en <strong>Cargar Carpeta</strong> para importar tu música.
-          </div>`;
-      } else {
-        let count = 0;
-        tracks.forEach((t, idx) => {
-          if (query && !t.name.toLowerCase().includes(query)) return;
-          count++;
-          playlistEl.appendChild(createTrackRowElement(t, idx, count));
-        });
-        if (count === 0) {
-          playlistEl.innerHTML = `<div class="empty-library">No hay canciones que coincidan con "${searchInput.value}".</div>`;
-        }
+        playlistEl.innerHTML = `<div class="empty-library">Tu biblioteca está vacía.<br />Usa <strong>Conectar Drive</strong> o <strong>Cargar Carpeta</strong>.</div>`;
+        return;
       }
 
-      // Lista de favoritos
-      favoritesListEl.innerHTML = "";
-      let favCount = 0;
+      let count = 0;
       tracks.forEach((t, idx) => {
-        if (!favorites.has(t.uid)) return;
-        favCount++;
-        favoritesListEl.appendChild(createTrackRowElement(t, idx, favCount));
+        if (query && !t.name.toLowerCase().includes(query)) return;
+        count++;
+        playlistEl.appendChild(createTrackRowElement(t, idx, count));
       });
-      if (favCount === 0) {
+
+      if (count === 0) {
+        playlistEl.innerHTML = `<div class="empty-library">No hay coincidencias para "${searchInput.value}".</div>`;
+      }
+    }
+
+    function renderFavorites() {
+      favoritesListEl.innerHTML = "";
+      let count = 0;
+      tracks.forEach((t, idx) => {
+        if (!favoriteIds.has(t.uid)) return;
+        count++;
+        favoritesListEl.appendChild(createTrackRowElement(t, idx, count));
+      });
+
+      if (count === 0) {
         favoritesListEl.innerHTML = `<div class="empty-library">Aún no has marcado canciones con corazón.</div>`;
       }
     }
 
-    searchInput.addEventListener("input", renderAllLists);
+    function highlightActiveTrack() {
+      document.querySelectorAll(".track-row").forEach((el) => {
+        el.classList.toggle("active", parseInt(el.dataset.index, 10) === currentIndex);
+      });
+    }
+
+    searchInput.addEventListener("input", () => {
+      switchView("home");
+      renderPlaylist();
+    });
 
     function setStatus(msg) {
       statusText.textContent = msg;
