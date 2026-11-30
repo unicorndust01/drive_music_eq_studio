@@ -1629,6 +1629,54 @@
             return filter;
           });
 
+          // X-Bass (Sub-bass shelf)
+          xBassFilter = audioCtx.createBiquadFilter();
+          xBassFilter.type = "lowshelf";
+          xBassFilter.frequency.value = fxState.xBassFreq;
+          xBassFilter.gain.value = fxState.xBassEnabled ? fxState.xBassGain : 0;
+          prevNode.connect(xBassFilter);
+
+          // X-Wide (Amplitud estéreo Mid/Side)
+          const splitter = audioCtx.createChannelSplitter(2);
+          const merger = audioCtx.createChannelMerger(2);
+          const midSum = audioCtx.createGain();
+          const sideDiff = audioCtx.createGain();
+          const invertR = audioCtx.createGain();
+          wideSideGain = audioCtx.createGain();
+          const invertSide = audioCtx.createGain();
+
+          midSum.gain.value = 0.5;
+          sideDiff.gain.value = 0.5;
+          invertR.gain.value = -1;
+          wideSideGain.gain.value = fxState.xWideEnabled ? fxState.xWideAmount * 0.7 : 0;
+          invertSide.gain.value = -1;
+
+          xBassFilter.connect(splitter);
+          splitter.connect(midSum, 0);
+          splitter.connect(midSum, 1);
+          splitter.connect(sideDiff, 0);
+          splitter.connect(invertR, 1);
+          invertR.connect(sideDiff);
+
+          sideDiff.connect(wideSideGain);
+          midSum.connect(merger, 0, 0);
+          wideSideGain.connect(merger, 0, 0);
+          midSum.connect(merger, 0, 1);
+          wideSideGain.connect(invertSide);
+          invertSide.connect(merger, 0, 1);
+
+          // Reverb / Sala
+          const reverbOutput = audioCtx.createGain();
+          convolverNode = audioCtx.createConvolver();
+          convolverNode.buffer = createImpulseResponse(audioCtx, fxState.reverbDecay, 2.5);
+          reverbWetGain = audioCtx.createGain();
+          reverbWetGain.gain.value = fxState.reverbEnabled ? fxState.reverbMix : 0;
+
+          merger.connect(reverbOutput);
+          merger.connect(convolverNode);
+          convolverNode.connect(reverbWetGain);
+          reverbWetGain.connect(reverbOutput);
+
           // Compressor / AGC musical (knee suave y tiempos naturales para evitar pumping)
           const compInput = audioCtx.createGain();
           const compOutput = audioCtx.createGain();
@@ -1651,7 +1699,7 @@
           compWetGain.gain.value = fxState.compEnabled ? 1 : 0;
           compWetGain.connect(compOutput);
 
-          // Limitador transparente de seguridad (-0.5 dBFS) para evitar clipping digital sin bombeo
+          // Limitador transparente de seguridad (-0.8 dBFS) para evitar clipping digital sin bombeo
           safetyLimiter = audioCtx.createDynamicsCompressor();
           safetyLimiter.threshold.value = -0.8;
           safetyLimiter.knee.value = 6;
@@ -1717,35 +1765,6 @@
         compWetGain.gain.value = fxState.compEnabled ? 1 : 0;
       }
       updateAutoHeadroom();
-    }
-      } catch (err) {
-        console.error(err);
-      }
-    }
-
-    function syncFxNodes() {
-      if (!audioCtx) return;
-      if (xBassFilter) {
-        xBassFilter.frequency.value = fxState.xBassFreq;
-        xBassFilter.gain.value = fxState.xBassEnabled ? fxState.xBassGain : 0;
-      }
-      if (wideSideGain) {
-        wideSideGain.gain.value = fxState.xWideEnabled ? fxState.xWideAmount * 0.7 : 0;
-      }
-      if (reverbWetGain) {
-        reverbWetGain.gain.value = fxState.reverbEnabled ? fxState.reverbMix : 0;
-      }
-      if (convolverNode) {
-        convolverNode.buffer = createImpulseResponse(audioCtx, fxState.reverbDecay, 2.5);
-      }
-      if (compNode) {
-        compNode.threshold.value = fxState.compThresh;
-        compNode.ratio.value = fxState.compRatio;
-      }
-      if (compBypassGain && compWetGain) {
-        compBypassGain.gain.value = fxState.compEnabled ? 0 : 1;
-        compWetGain.gain.value = fxState.compEnabled ? 1 : 0;
-      }
     }
 
     // Construir 10 bandas EQ
