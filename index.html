@@ -1519,6 +1519,72 @@
     const favoriteIds = new Set();
     const STORAGE_KEY = "drive_music_studio_state_v1";
 
+    function showToast(msg) {
+      if (!toastMessage || !toastBanner) return;
+      toastMessage.textContent = msg;
+      toastBanner.classList.add("visible");
+    }
+
+    document.getElementById("btnCloseToast").addEventListener("click", () => {
+      toastBanner.classList.remove("visible");
+    });
+
+    function rebuildShuffleQueue(anchorIndex = currentIndex) {
+      if (!tracks.length) {
+        shuffleQueue = [];
+        return;
+      }
+      const indices = tracks.map((_, idx) => idx).filter((idx) => idx !== anchorIndex);
+      for (let i = indices.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [indices[i], indices[j]] = [indices[j], indices[i]];
+      }
+      shuffleQueue = anchorIndex >= 0 && anchorIndex < tracks.length ? [anchorIndex, ...indices] : indices;
+    }
+
+    function getNextIndex(step = 1) {
+      if (!tracks.length) return -1;
+      if (tracks.length === 1) return 0;
+
+      if (isShuffle) {
+        if (!shuffleQueue.length || shuffleQueue.length !== tracks.length) {
+          rebuildShuffleQueue(currentIndex);
+        }
+        const pos = shuffleQueue.indexOf(currentIndex);
+        if (pos === -1) {
+          rebuildShuffleQueue(currentIndex);
+          return shuffleQueue[1] !== undefined ? shuffleQueue[1] : 0;
+        }
+        const nextPos = (pos + step + shuffleQueue.length) % shuffleQueue.length;
+        return shuffleQueue[nextPos];
+      }
+
+      return (currentIndex + step + tracks.length) % tracks.length;
+    }
+
+    function peekUpcomingIndices(count = 2) {
+      if (!tracks.length) return [];
+      const result = [];
+      if (tracks.length === 1) return [0];
+
+      if (isShuffle) {
+        if (!shuffleQueue.length || shuffleQueue.length !== tracks.length) {
+          rebuildShuffleQueue(currentIndex);
+        }
+        const pos = Math.max(0, shuffleQueue.indexOf(currentIndex));
+        for (let i = 1; i <= Math.min(count, shuffleQueue.length - 1); i++) {
+          result.push(shuffleQueue[(pos + i) % shuffleQueue.length]);
+        }
+        return result;
+      }
+
+      const base = currentIndex >= 0 ? currentIndex : 0;
+      for (let i = 1; i <= Math.min(count, tracks.length - 1); i++) {
+        result.push((base + i) % tracks.length);
+      }
+      return result;
+    }
+
     function loadSavedFavorites() {
       try {
         const raw = localStorage.getItem("drive_music_favs_v1");
