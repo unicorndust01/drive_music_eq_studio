@@ -1,0 +1,2537 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Drive Music & EQ Studio — Pro DSP Edition</title>
+  <!-- Librería oficial de Google Identity Services para OAuth 2.0 -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    :root {
+      --outer-bg: #8982b8;
+      --rail-bg: #1b1829;
+      --left-bg: #252136;
+      --player-card: #1b1829;
+      --player-sub: #2e2944;
+      --right-bg: #ffffff;
+      --right-soft: #f5f4fa;
+      --right-border: #eceaf5;
+      --ink-dark: #1b1829;
+      --ink-muted: #7c7794;
+      --lilac: #a855f7;
+      --lilac-soft: #e9d5ff;
+      --magenta: #e879f9;
+      --cyan: #38bdf8;
+      --white: #ffffff;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at 20% 15%, #9c95cc 0%, var(--outer-bg) 55%, #756ea6 100%);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      color: var(--white);
+      overflow-x: hidden;
+    }
+
+    /* Ventana principal redondeada estilo App */
+    .shell {
+      width: 100%;
+      max-width: 1320px;
+      min-height: 820px;
+      background: var(--left-bg);
+      border-radius: 28px;
+      box-shadow: 0 28px 70px rgba(20, 16, 42, 0.38);
+      display: grid;
+      grid-template-columns: 68px 390px 1fr;
+      overflow: hidden;
+    }
+
+    @media (max-width: 1080px) {
+      .shell {
+        grid-template-columns: 64px 340px 1fr;
+      }
+    }
+
+    @media (max-width: 880px) {
+      body {
+        padding: 10px;
+      }
+      .shell {
+        grid-template-columns: 1fr;
+        min-height: auto;
+        border-radius: 24px;
+      }
+    }
+
+    /* 1. Barra lateral izquierda ultra oscura */
+    .nav-rail {
+      background: var(--rail-bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 22px 0;
+      border-right: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    @media (max-width: 880px) {
+      .nav-rail {
+        flex-direction: row;
+        padding: 12px 18px;
+        border-right: none;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      }
+    }
+
+    .nav-group {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    @media (max-width: 880px) {
+      .nav-group {
+        flex-direction: row;
+        gap: 10px;
+      }
+    }
+
+    .brand-dot {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: radial-gradient(circle at 30% 30%, #f472b6, #9333ea);
+      display: grid;
+      place-items: center;
+      color: var(--white);
+      box-shadow: 0 4px 16px rgba(232, 121, 249, 0.45);
+      margin-bottom: 8px;
+    }
+
+    @media (max-width: 880px) {
+      .brand-dot {
+        margin-bottom: 0;
+      }
+    }
+
+    .rail-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      border: none;
+      background: transparent;
+      color: #847ea3;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      position: relative;
+    }
+
+    .rail-btn:hover {
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--white);
+    }
+
+    .rail-btn.active {
+      background: rgba(168, 85, 247, 0.22);
+      color: var(--white);
+      box-shadow: inset 0 0 0 1px rgba(232, 121, 249, 0.4);
+    }
+
+    .rail-btn.active::before {
+      content: "";
+      position: absolute;
+      left: -14px;
+      width: 4px;
+      height: 20px;
+      border-radius: 0 4px 4px 0;
+      background: linear-gradient(180deg, var(--magenta), var(--cyan));
+    }
+
+    @media (max-width: 880px) {
+      .rail-btn.active::before {
+        display: none;
+      }
+    }
+
+    /* 2. Panel izquierdo oscuro: Next composition + Reproductor activo */
+    .left-stage {
+      background: var(--left-bg);
+      padding: 24px 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .section-head h2 {
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--white);
+      letter-spacing: -0.01em;
+    }
+
+    .plus-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--white);
+      font-size: 1.1rem;
+      line-height: 1;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+
+    .plus-btn:hover {
+      background: var(--lilac);
+      transform: scale(1.06);
+    }
+
+    /* Tarjetas horizontales Next composition */
+    .next-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .next-card {
+      height: 108px;
+      border-radius: 18px;
+      padding: 12px;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      cursor: pointer;
+      transition: transform 0.18s ease, box-shadow 0.18s ease;
+      background: linear-gradient(135deg, #3b1d5e, #1d1536);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .next-card:nth-child(2) {
+      background: linear-gradient(135deg, #6d28d9, #be185d 65%, #0284c7);
+    }
+
+    .next-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 24px rgba(13, 10, 28, 0.45);
+    }
+
+    .next-card-overlay {
+      background: rgba(20, 16, 38, 0.72);
+      backdrop-filter: blur(8px);
+      border-radius: 12px;
+      padding: 7px 9px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .next-card-info {
+      min-width: 0;
+    }
+
+    .next-card-title {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--white);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .next-card-sub {
+      font-size: 0.65rem;
+      color: #c4bfe0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mini-play {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--white);
+      color: var(--rail-bg);
+      border: none;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+
+    /* Tarjeta central del reproductor */
+    .now-card {
+      background: var(--player-card);
+      border-radius: 26px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      box-shadow: 0 18px 40px rgba(11, 9, 22, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .art-visualizer {
+      width: 100%;
+      height: 215px;
+      border-radius: 20px;
+      background:
+        radial-gradient(circle at 30% 25%, rgba(232, 121, 249, 0.35), transparent 55%),
+        radial-gradient(circle at 75% 75%, rgba(56, 189, 248, 0.32), transparent 55%),
+        #110e1d;
+      position: relative;
+      overflow: hidden;
+      border: 1px solid rgba(192, 132, 252, 0.22);
+    }
+
+    .art-visualizer canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .eq-pill-badge {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: rgba(27, 24, 41, 0.78);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(232, 121, 249, 0.35);
+      color: var(--lilac-soft);
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 4px 9px;
+      border-radius: 999px;
+    }
+
+    .now-meta {
+      text-align: center;
+      width: 100%;
+    }
+
+    .now-title {
+      font-size: 1.15rem;
+      font-weight: 800;
+      color: var(--white);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding: 0 6px;
+    }
+
+    .now-artist {
+      font-size: 0.8rem;
+      color: #9b95ba;
+      margin-top: 3px;
+    }
+
+    /* Controles circulares con Play central blanco */
+    .transport-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      width: 100%;
+    }
+
+    .ctrl-btn {
+      background: transparent;
+      border: none;
+      color: #a6a0c4;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .ctrl-btn:hover {
+      color: var(--white);
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .ctrl-btn.is-on {
+      color: var(--cyan);
+      background: rgba(56, 189, 248, 0.14);
+    }
+
+    .play-main-btn {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      border: none;
+      background: var(--white);
+      color: var(--rail-bg);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(255, 255, 255, 0.25);
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .play-main-btn:hover {
+      transform: scale(1.06);
+      box-shadow: 0 10px 28px rgba(232, 121, 249, 0.45);
+    }
+
+    /* Barra de progreso moderna estilo neon scrubber */
+    .progress-box {
+      width: 100%;
+      background: #242038;
+      border-radius: 14px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .time-lbl {
+      font-size: 0.72rem;
+      color: #9e98bd;
+      font-variant-numeric: tabular-nums;
+      min-width: 32px;
+    }
+
+    .modern-scrubber {
+      -webkit-appearance: none;
+      appearance: none;
+      flex: 1;
+      height: 6px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #a855f7 0%, #e879f9 0%, #38bdf8 0%, rgba(255, 255, 255, 0.16) 0%);
+      outline: none;
+      cursor: pointer;
+      transition: height 0.14s ease, box-shadow 0.14s ease;
+    }
+
+    .modern-scrubber:hover {
+      height: 8px;
+      box-shadow: 0 0 12px rgba(232, 121, 249, 0.35);
+    }
+
+    .modern-scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2px solid #e879f9;
+      box-shadow: 0 0 10px rgba(232, 121, 249, 0.8);
+      cursor: pointer;
+      transition: transform 0.14s ease;
+    }
+
+    .modern-scrubber:hover::-webkit-slider-thumb {
+      transform: scale(1.18);
+    }
+
+    .modern-scrubber::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2px solid #e879f9;
+      box-shadow: 0 0 10px rgba(232, 121, 249, 0.8);
+      cursor: pointer;
+    }
+
+    .vol-mini-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #9e98bd;
+      font-size: 0.75rem;
+    }
+
+    .vol-mini-row input[type="range"] {
+      flex: 1;
+      accent-color: var(--lilac);
+      height: 4px;
+      cursor: pointer;
+    }
+
+    /* 3. Panel derecho blanco puro con esquinas redondeadas */
+    .right-sheet {
+      background: var(--right-bg);
+      color: var(--ink-dark);
+      border-radius: 26px;
+      margin: 10px 10px 10px 0;
+      padding: 26px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      overflow-y: auto;
+      max-height: calc(100vh - 36px);
+    }
+
+    @media (max-width: 880px) {
+      .right-sheet {
+        margin: 0 10px 10px 10px;
+        max-height: none;
+        padding: 20px 18px;
+      }
+    }
+
+    .right-topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .right-title {
+      font-size: 1.65rem;
+      font-weight: 800;
+      color: var(--ink-dark);
+      letter-spacing: -0.02em;
+    }
+
+    .topbar-tools {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .bell-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--right-soft);
+      border: 1px solid var(--right-border);
+      color: var(--ink-dark);
+      padding: 8px 12px;
+      border-radius: 12px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #10b981;
+    }
+
+    .search-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--right-soft);
+      border: 1px solid var(--right-border);
+      border-radius: 12px;
+      padding: 8px 14px;
+      min-width: 210px;
+    }
+
+    .search-pill input {
+      border: none;
+      background: transparent;
+      outline: none;
+      font-size: 0.84rem;
+      color: var(--ink-dark);
+      width: 100%;
+    }
+
+    .action-chip {
+      border: none;
+      border-radius: 12px;
+      padding: 9px 14px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: transform 0.14s ease, box-shadow 0.14s ease;
+    }
+
+    .action-chip.primary {
+      background: linear-gradient(135deg, #7c3aed, #c026d3);
+      color: var(--white);
+      box-shadow: 0 6px 18px rgba(124, 58, 237, 0.25);
+    }
+
+    .action-chip.soft {
+      background: var(--right-soft);
+      color: var(--ink-dark);
+      border: 1px solid var(--right-border);
+    }
+
+    .action-chip:hover {
+      transform: translateY(-1px);
+    }
+
+    /* Toast claro dentro del panel derecho */
+    .light-toast {
+      display: none;
+      background: #f3e8ff;
+      border: 1px solid #d8b4fe;
+      color: #581c87;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 0.82rem;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .light-toast.visible {
+      display: flex;
+    }
+
+    /* Banner Hero estilo referencia */
+    .hero-banner {
+      border-radius: 22px;
+      padding: 24px 26px;
+      background:
+        radial-gradient(circle at 82% 30%, rgba(56, 189, 248, 0.45), transparent 48%),
+        radial-gradient(circle at 25% 80%, rgba(232, 121, 249, 0.48), transparent 55%),
+        linear-gradient(125deg, #1e1b4b 0%, #4c1d95 52%, #0369a1 100%);
+      color: var(--white);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 14px 32px rgba(76, 29, 149, 0.22);
+    }
+
+    .hero-kicker {
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #bae6fd;
+      margin-bottom: 4px;
+    }
+
+    .hero-headline {
+      font-size: 1.85rem;
+      font-weight: 900;
+      line-height: 1.05;
+      letter-spacing: -0.02em;
+    }
+
+    .hero-sub {
+      font-size: 0.84rem;
+      color: #e9d5ff;
+      margin-top: 6px;
+      max-width: 440px;
+    }
+
+    .hero-cta {
+      background: var(--white);
+      color: #1e1b4b;
+      border: none;
+      border-radius: 14px;
+      padding: 11px 18px;
+      font-size: 0.85rem;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+      transition: transform 0.15s ease;
+    }
+
+    .hero-cta:hover {
+      transform: scale(1.03);
+    }
+
+    /* Lista de canciones estilo Trending right now */
+    .list-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .list-header h3 {
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: var(--ink-dark);
+    }
+
+    .list-link {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: #7c3aed;
+      background: none;
+      border: none;
+      cursor: pointer;
+      text-decoration: underline;
+    }
+
+    .track-table {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .track-row {
+      display: grid;
+      grid-template-columns: 32px 44px 1fr auto auto 36px;
+      align-items: center;
+      gap: 12px;
+      padding: 9px 12px;
+      border-radius: 14px;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    @media (max-width: 600px) {
+      .track-row {
+        grid-template-columns: 26px 38px 1fr auto 32px;
+      }
+      .track-origin-col {
+        display: none;
+      }
+    }
+
+    .track-row:hover {
+      background: var(--right-soft);
+    }
+
+    .track-row.active {
+      background: #f3e8ff;
+    }
+
+    .track-num {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .track-row.active .track-num {
+      color: #7c3aed;
+    }
+
+    .track-thumb {
+      width: 42px;
+      height: 42px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      color: var(--white);
+      font-weight: 800;
+      font-size: 0.8rem;
+      flex-shrink: 0;
+    }
+
+    .track-main-info {
+      min-width: 0;
+    }
+
+    .track-row-title {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--ink-dark);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .track-row-sub {
+      font-size: 0.74rem;
+      color: var(--ink-muted);
+    }
+
+    .track-size-col, .track-origin-col {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
+    .fav-btn {
+      background: transparent;
+      border: none;
+      color: #b4afd0;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+    }
+
+    .fav-btn:hover {
+      background: rgba(168, 85, 247, 0.12);
+    }
+
+    .fav-btn.loved {
+      color: #ec4899;
+    }
+
+    /* Vista Ecualizador & JetAudio FX dentro del panel derecho blanco */
+    .view-section {
+      display: none;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .view-section.active {
+      display: flex;
+    }
+
+    .eq-box-light {
+      background: var(--right-soft);
+      border: 1px solid var(--right-border);
+      border-radius: 20px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .eq-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .eq-toolbar h3 {
+      font-size: 1rem;
+      font-weight: 800;
+      color: var(--ink-dark);
+    }
+
+    .preset-dropdown {
+      background: var(--white);
+      color: var(--ink-dark);
+      border: 1px solid #dcd8ee;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      cursor: pointer;
+      outline: none;
+    }
+
+    .eq-sliders-grid {
+      display: grid;
+      grid-template-columns: repeat(10, 1fr);
+      gap: 6px;
+      background: var(--white);
+      border: 1px solid var(--right-border);
+      border-radius: 16px;
+      padding: 16px 8px;
+    }
+
+    @media (max-width: 640px) {
+      .eq-sliders-grid {
+        grid-template-columns: repeat(5, 1fr);
+        row-gap: 16px;
+      }
+    }
+
+    .eq-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .eq-col input[type="range"] {
+      writing-mode: vertical-lr;
+      direction: rtl;
+      width: 24px;
+      height: 110px;
+      accent-color: #7c3aed;
+    }
+
+    .eq-db {
+      font-size: 0.7rem;
+      font-weight: 800;
+      color: #7c3aed;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .eq-hz {
+      font-size: 0.68rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    /* Tarjetas JetAudio FX Suite */
+    .fx-cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .fx-module {
+      background: var(--white);
+      border: 1px solid var(--right-border);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 4px 14px rgba(27, 24, 41, 0.04);
+    }
+
+    .fx-module-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .fx-module-title {
+      font-size: 0.88rem;
+      font-weight: 800;
+      color: var(--ink-dark);
+    }
+
+    .fx-pill-btn {
+      border: 1px solid #dcd8ee;
+      background: var(--right-soft);
+      color: var(--ink-muted);
+      border-radius: 8px;
+      padding: 4px 10px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .fx-pill-btn.on {
+      background: linear-gradient(135deg, #7c3aed, #c026d3);
+      color: var(--white);
+      border-color: transparent;
+    }
+
+    .fx-slider-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 0.76rem;
+      color: var(--ink-muted);
+    }
+
+    .fx-slider-labels {
+      display: flex;
+      justify-content: space-between;
+      font-weight: 600;
+    }
+
+    .fx-slider-labels span:last-child {
+      color: var(--ink-dark);
+      font-weight: 700;
+    }
+
+    .fx-slider-group input[type="range"] {
+      width: 100%;
+      accent-color: #7c3aed;
+    }
+
+    /* Vista Ajustes / Client ID */
+    .settings-card {
+      background: var(--right-soft);
+      border: 1px solid var(--right-border);
+      border-radius: 18px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .settings-card input {
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px solid #dcd8ee;
+      background: var(--white);
+      color: var(--ink-dark);
+      font-size: 0.85rem;
+    }
+
+    .empty-library {
+      text-align: center;
+      padding: 36px 20px;
+      background: var(--right-soft);
+      border: 1px dashed #d4cef0;
+      border-radius: 18px;
+      color: var(--ink-muted);
+      font-size: 0.88rem;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- 1. Barra Lateral Oscura -->
+    <nav class="nav-rail" aria-label="Navegación principal">
+      <div class="nav-group">
+        <div class="brand-dot" title="Drive Music & EQ Studio">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <circle cx="12" cy="12" r="9"></circle>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </div>
+
+        <button type="button" class="rail-btn" data-view="home" title="Biblioteca e Inicio">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+            <polyline points="9 22 9 12 15 12 15 22"></polyline>
+          </svg>
+        </button>
+
+        <button type="button" class="rail-btn" data-view="eq" title="Ecualizador 10 Bandas y Pro DSP FX">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+        </button>
+
+        <button type="button" class="rail-btn" data-view="favorites" title="Canciones Favoritas">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+          </svg>
+        </button>
+
+        <button type="button" class="rail-btn" id="railDriveBtn" title="Conectar Google Drive">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L2 19.5h20L12 2z"></path>
+          </svg>
+        </button>
+
+        <label class="rail-btn" title="Abrir Carpeta Local de Música" style="cursor:pointer;">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+          </svg>
+          <input type="file" id="folderInput" accept="audio/*" multiple webkitdirectory hidden />
+        </label>
+      </div>
+
+      <div class="nav-group">
+        <button type="button" class="rail-btn" data-view="settings" title="Configuración OAuth Client ID">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </nav>
+
+    <!-- 2. Panel Izquierdo Oscuro: Next Composition + Reproductor Activo -->
+    <section class="left-stage">
+      <div>
+        <div class="section-head">
+          <h2>Next composition</h2>
+          <label class="plus-btn" title="Añadir archivos de audio">
+            +
+            <input type="file" id="filesInput" accept="audio/*" multiple hidden />
+          </label>
+        </div>
+
+        <div class="next-grid" id="nextCardsContainer">
+          <div class="next-card">
+            <div class="next-card-overlay">
+              <div class="next-card-info">
+                <div class="next-card-title">Sin pistas en cola</div>
+                <div class="next-card-sub">Carga música</div>
+              </div>
+              <button type="button" class="mini-play" aria-label="Play">▶</button>
+            </div>
+          </div>
+          <div class="next-card">
+            <div class="next-card-overlay">
+              <div class="next-card-info">
+                <div class="next-card-title">Pro DSP Ready</div>
+                <div class="next-card-sub">10-Band EQ</div>
+              </div>
+              <button type="button" class="mini-play" aria-label="Play">▶</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tarjeta Central del Reproductor -->
+      <div class="now-card">
+        <div class="art-visualizer" id="canvasWrapper">
+          <span class="eq-pill-badge" id="activePresetBadge">EQ: Flat</span>
+          <canvas id="spectrumCanvas"></canvas>
+        </div>
+
+        <div class="now-meta">
+          <div class="now-title" id="currentTrackTitle">Selecciona una pista</div>
+          <div class="now-artist" id="trackSourceLabel">Google Drive &amp; Local Studio</div>
+        </div>
+
+        <!-- Botones circulares de transporte -->
+        <div class="transport-row">
+          <button type="button" class="ctrl-btn" id="btnRepeat" title="Repetir pista">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="17 1 21 5 17 9"></polyline>
+              <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+              <polyline points="7 23 3 19 7 15"></polyline>
+              <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+            </svg>
+          </button>
+
+          <button type="button" class="ctrl-btn" id="btnPrev" title="Anterior">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="19 20 9 12 19 4 19 20"></polygon>
+              <rect x="5" y="4" width="2.5" height="16"></rect>
+            </svg>
+          </button>
+
+          <button type="button" class="play-main-btn" id="btnPlayPause" title="Reproducir / Pausar">
+            <svg id="iconPlay" width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="7 4 20 12 7 20 7 4"></polygon>
+            </svg>
+            <svg id="iconPause" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" style="display:none;">
+              <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+              <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+            </svg>
+          </button>
+
+          <button type="button" class="ctrl-btn" id="btnNext" title="Siguiente">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="5 4 15 12 5 20 5 4"></polygon>
+              <rect x="16.5" y="4" width="2.5" height="16"></rect>
+            </svg>
+          </button>
+
+          <button type="button" class="ctrl-btn" id="btnShuffle" title="Aleatorio">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="16 3 21 3 21 8"></polyline>
+              <line x1="4" y1="20" x2="21" y2="3"></line>
+              <polyline points="21 16 21 21 16 21"></polyline>
+              <line x1="15" y1="15" x2="21" y2="21"></line>
+              <line x1="4" y1="4" x2="9" y2="9"></line>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Barra de progreso moderna -->
+        <div class="progress-box">
+          <span class="time-lbl" id="currentTime">0:00</span>
+          <input type="range" class="modern-scrubber" id="seekBar" min="0" max="100" value="0" step="0.1" aria-label="Progreso de reproducción" />
+          <span class="time-lbl" id="durationTime" style="text-align:right;">0:00</span>
+        </div>
+
+        <!-- Volumen -->
+        <div class="vol-mini-row">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
+          <input type="range" id="volumeSlider" min="0" max="1" step="0.01" value="0.85" aria-label="Volumen" />
+          <span id="volPctLabel">85%</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Panel Derecho Blanco Puro -->
+    <main class="right-sheet">
+      <div class="right-topbar">
+        <h1 class="right-title" id="viewHeading">Home</h1>
+
+        <div class="topbar-tools">
+          <div class="bell-status">
+            <span class="status-dot"></span>
+            <span id="statusText">Listo</span>
+          </div>
+
+          <div class="search-pill">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7c7794" stroke-width="2.3">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input type="text" id="searchInput" placeholder="Buscar canción..." />
+          </div>
+
+          <button type="button" class="action-chip primary" id="btnLoginDrive">
+            Conectar Drive
+          </button>
+
+          <label class="action-chip soft" style="cursor:pointer;">
+            Cargar Carpeta
+            <input type="file" id="folderInputTop" accept="audio/*" multiple webkitdirectory hidden />
+          </label>
+        </div>
+      </div>
+
+      <!-- Notificación amigable -->
+      <div class="light-toast" id="toastBanner" role="status">
+        <span id="toastMessage"></span>
+        <button type="button" class="fx-pill-btn" id="btnCloseToast">Cerrar</button>
+      </div>
+
+      <!-- VISTA 1: HOME & BIBLIOTECA -->
+      <div class="view-section active" id="viewHome">
+        <div class="hero-banner">
+          <div>
+            <div class="hero-kicker">PRO DSP ENGINE · 10-BAND EQ</div>
+            <div class="hero-headline">SOUND STUDIO</div>
+            <div class="hero-sub">
+              Presets por dispositivo (Headsets, Earbuds, Speakers, Laptop) y por género (Phonk, Dubstep, Synthwave, Afro House, UK Garage).
+            </div>
+          </div>
+          <button type="button" class="hero-cta" id="btnOpenEqFromBanner">
+            Abrir EQ &amp; FX
+          </button>
+        </div>
+
+        <div class="list-header">
+          <h3>Biblioteca (<span id="trackCount">0</span> pistas)</h3>
+          <button type="button" class="list-link" id="btnGoEqLink">Ajustar Ecualizador</button>
+        </div>
+
+        <div class="track-table" id="playlistEl">
+          <div class="empty-library">
+            Tu biblioteca está vacía.<br />
+            Haz clic en <strong>Conectar Drive</strong> (bajo <code>http://localhost:5500</code>) o en <strong>Cargar Carpeta</strong> para importar tu música.
+          </div>
+        </div>
+      </div>
+
+      <!-- VISTA 2: ECUALIZADOR 10 BANDAS & DSP FX -->
+      <div class="view-section" id="viewEq">
+        <div class="eq-box-light">
+          <div class="eq-toolbar">
+            <h3>Ecualizador Gráfico de 10 Bandas</h3>
+            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+              <select class="preset-dropdown" id="presetSelect">
+                <optgroup label="Generales">
+                  <option value="flat">Plano (Flat)</option>
+                  <option value="studiopunch">Studio Punch</option>
+                  <option value="bass">Bass Boost</option>
+                  <option value="vocal">Voces / Claridad</option>
+                  <option value="electronic">Electrónica / Synth</option>
+                  <option value="rock">Rock / Punch</option>
+                </optgroup>
+                <optgroup label="Por Aparato">
+                  <option value="dev_headsets">Aparato: Headsets</option>
+                  <option value="dev_earbuds">Aparato: Earbuds</option>
+                  <option value="dev_mini_speaker">Aparato: Mini Speaker</option>
+                  <option value="dev_big_speaker">Aparato: Big Speaker</option>
+                  <option value="dev_laptop">Aparato: Laptop</option>
+                </optgroup>
+                <optgroup label="Por Género Musical">
+                  <option value="gen_phonk">Género: Phonk / Memphis</option>
+                  <option value="gen_industrial_dubstep">Género: Industrial Dubstep</option>
+                  <option value="gen_synthwave">Género: Synthwave</option>
+                  <option value="gen_afro_house">Género: Afro House</option>
+                  <option value="gen_uk_garage">Género: UK Garage</option>
+                  <option value="gen_dark_reggaeton">Género: Dark Reggaetón</option>
+                </optgroup>
+              </select>
+              <button type="button" class="action-chip soft" id="btnResetEq">Reset EQ</button>
+            </div>
+          </div>
+
+          <div class="eq-sliders-grid" id="eqBandsContainer"></div>
+        </div>
+
+        <div class="eq-box-light">
+          <div class="eq-toolbar">
+            <h3>Pro Sound FX Suite</h3>
+            <button type="button" class="action-chip soft" id="btnResetAllFx">Reset Todos los FX</button>
+          </div>
+
+          <div class="fx-cards-grid">
+            <!-- X-Bass -->
+            <div class="fx-module">
+              <div class="fx-module-head">
+                <span class="fx-module-title">X-Bass</span>
+                <button type="button" class="fx-pill-btn" id="toggleXBass">OFF</button>
+              </div>
+              <div class="fx-slider-group">
+                <div class="fx-slider-labels">
+                  <span>Ganancia Subgraves</span>
+                  <span id="valXBassGain">+6.0 dB</span>
+                </div>
+                <input type="range" id="sliderXBassGain" min="0" max="14" step="0.5" value="6" />
+              </div>
+              <div class="fx-slider-group">
+                <div class="fx-slider-labels">
+                  <span>Frecuencia Corte</span>
+                  <span id="valXBassFreq">95 Hz</span>
+                </div>
+                <input type="range" id="sliderXBassFreq" min="50" max="180" step="5" value="95" />
+              </div>
+            </div>
+
+            <!-- X-Wide -->
+            <div class="fx-module">
+              <div class="fx-module-head">
+                <span class="fx-module-title">X-Wide (Estéreo)</span>
+                <button type="button" class="fx-pill-btn" id="toggleXWide">OFF</button>
+              </div>
+              <div class="fx-slider-group">
+                <div class="fx-slider-labels">
+                  <span>Amplitud Estéreo</span>
+                  <span id="valXWide">50%</span>
+                </div>
+                <input type="range" id="sliderXWide" min="0" max="100" step="1" value="50" />
+              </div>
+            </div>
+
+            <!-- Reverb -->
+            <div class="fx-module">
+              <div class="fx-module-head">
+                <span class="fx-module-title">Reverb / Sala</span>
+                <button type="button" class="fx-pill-btn" id="toggleReverb">OFF</button>
+              </div>
+              <div class="fx-slider-group">
+                <div class="fx-slider-labels">
+                  <span>Mezcla (Wet)</span>
+                  <span id="valReverbMix">25%</span>
+                </div>
+                <input type="range" id="sliderReverbMix" min="0" max="80" step="1" value="25" />
+              </div>
+              <div class="fx-slider-group">
+                <div class="fx-slider-labels">
+                  <span>Decaimiento</span>
+                  <span id="valReverbDecay">1.8 s</span>
+                </div>
+                <input type="range" id="sliderReverbDecay" min="0.5" max="4.0" step="0.1" value="1.8" />
+              </div>
+            </div>
+
+            <!-- Compressor -->
+            <div class="fx-module">
+              <div class="fx-module-head">
+                <span class="fx-module-title">Compressor / AGC</span>
+                <button type="button" class="fx-pill-btn" id="toggleComp">OFF</button>
+              </div>
+              <div class="fx-slider-group">
+                <div class="fx-slider-labels">
+                  <span>Umbral (Threshold)</span>
+                  <span id="valCompThresh">-18 dB</span>
+                </div>
+                <input type="range" id="sliderCompThresh" min="-45" max="-3" step="1" value="-18" />
+              </div>
+              <div class="fx-slider-group">
+                <div class="fx-slider-labels">
+                  <span>Ratio</span>
+                  <span id="valCompRatio">4.0:1</span>
+                </div>
+                <input type="range" id="sliderCompRatio" min="1.5" max="12" step="0.5" value="4" />
+              </div>
+            </div>
+
+            <!-- Speed -->
+            <div class="fx-module">
+              <div class="fx-module-head">
+                <span class="fx-module-title">Velocidad (Speed)</span>
+                <button type="button" class="fx-pill-btn" id="btnResetSpeed">1.00x</button>
+              </div>
+              <div class="fx-slider-group">
+                <div class="fx-slider-labels">
+                  <span>Playback Rate</span>
+                  <span id="valSpeed">1.00x</span>
+                </div>
+                <input type="range" id="sliderSpeed" min="0.5" max="1.5" step="0.01" value="1.00" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VISTA 3: FAVORITOS -->
+      <div class="view-section" id="viewFavorites">
+        <div class="list-header">
+          <h3>Canciones Favoritas</h3>
+        </div>
+        <div class="track-table" id="favoritesListEl">
+          <div class="empty-library">Aún no has marcado canciones con corazón.</div>
+        </div>
+      </div>
+
+      <!-- VISTA 4: CONFIGURACIÓN OAUTH -->
+      <div class="view-section" id="viewSettings">
+        <div class="settings-card">
+          <h3 style="font-size:1rem; font-weight:800;">Credenciales de Google Drive API</h3>
+          <p style="font-size:0.82rem; color:var(--ink-muted); line-height:1.5;">
+            Tu Client ID ya está preconfigurado. Recuerda abrir la aplicación mediante un servidor local (<code>http://localhost:5500</code>) para que Google OAuth permita iniciar sesión.
+          </p>
+          <input type="text" id="clientIdInput" placeholder="Client ID (.apps.googleusercontent.com)" />
+          <div style="display:flex; gap:10px;">
+            <button type="button" class="action-chip primary" id="btnSaveCreds">Guardar Client ID</button>
+            <button type="button" class="action-chip soft" id="btnTestDriveFromSettings">Probar Conexión Drive</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <audio id="audioEl" crossorigin="anonymous"></audio>
+
+  <script>
+    const DEFAULT_CLIENT_ID = "744013349856-n4n9tj0vaed4ap33gpmns3lb9924qi5d.apps.googleusercontent.com";
+    const FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+    const PRESETS = {
+      flat:                   [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      studiopunch:            [6, 5, 3, 1, -1, 1.5, 3, 4.5, 5.5, 5],
+      bass:                   [7, 6, 4.5, 2.5, 0, 0, 0, 0, 0.5, 1],
+      vocal:                  [-2, -1, 0, 2, 4, 4.5, 3.5, 2, 1, 0],
+      electronic:             [5, 4, 1.5, 0, -1, 1, 2.5, 4, 5, 5.5],
+      rock:                   [4.5, 3, 1, -1, -0.5, 1.5, 3, 4, 3.5, 2.5],
+
+      // Por Aparato
+      dev_headsets:           [3.5, 3, 1.5, 0.5, 0, 1, 2, 2.5, 1.5, 1],
+      dev_earbuds:            [2.5, 3, 2, 1, 0.5, 1, 1.5, -1, -1.5, -1],
+      dev_mini_speaker:       [-7, -4.5, 3, 4.5, 2, 2.5, 3.5, 4, 2.5, 1.5],
+      dev_big_speaker:        [5.5, 4.5, 2, 0, -1, 0.5, 1.5, 3, 3.5, 3],
+      dev_laptop:             [-6, -3, 2.5, 4, 4.5, 4.5, 4, 3.5, 2, 1],
+
+      // Por Género Musical
+      gen_phonk:              [8, 7, 5, 1.5, -1.5, -1, 1, 3, 5.5, 6.5],
+      gen_industrial_dubstep: [7.5, 6, 3.5, 1, 2, 3.5, 4.5, 4, 3, 2.5],
+      gen_synthwave:          [5, 4.5, 2, 0.5, 0, 1, 2, 3.5, 5, 5.5],
+      gen_afro_house:         [6, 5, 4, 2.5, 0.5, 1, 2, 3, 3.5, 3],
+      gen_uk_garage:          [4, 5.5, 4.5, 1.5, 0, 1.5, 2.5, 4, 5, 4.5],
+      gen_dark_reggaeton:     [8, 6.5, 4.5, 1.5, 0, 1.5, 2.5, 2, 1, 0.5]
+    };
+
+    const THUMB_GRADIENTS = [
+      "linear-gradient(135deg, #6366f1, #a855f7)",
+      "linear-gradient(135deg, #ec4899, #8b5cf6)",
+      "linear-gradient(135deg, #0ea5e9, #6366f1)",
+      "linear-gradient(135deg, #d946ef, #38bdf8)",
+      "linear-gradient(135deg, #7c3aed, #db2777)"
+    ];
+
+    const audioEl = document.getElementById("audioEl");
+    const statusText = document.getElementById("statusText");
+    const currentTrackTitle = document.getElementById("currentTrackTitle");
+    const trackSourceLabel = document.getElementById("trackSourceLabel");
+    const currentTimeEl = document.getElementById("currentTime");
+    const durationTimeEl = document.getElementById("durationTime");
+    const volumeSlider = document.getElementById("volumeSlider");
+    const volPctLabel = document.getElementById("volPctLabel");
+    const playlistEl = document.getElementById("playlistEl");
+    const favoritesListEl = document.getElementById("favoritesListEl");
+    const trackCountEl = document.getElementById("trackCount");
+    const searchInput = document.getElementById("searchInput");
+    const clientIdInput = document.getElementById("clientIdInput");
+    const nextCardsContainer = document.getElementById("nextCardsContainer");
+    const seekBar = document.getElementById("seekBar");
+    const activePresetBadge = document.getElementById("activePresetBadge");
+    const canvas = document.getElementById("spectrumCanvas");
+    const canvasWrapper = document.getElementById("canvasWrapper");
+    const ctx = canvas.getContext("2d");
+
+    let tracks = [];
+    let favorites = new Set();
+    let currentIndex = -1;
+    let isShuffle = false;
+    let isRepeat = false;
+    let shuffleQueue = [];
+    let driveAccessToken = null;
+    let currentObjectUrl = null;
+    let loadRequestId = 0;
+    let activeFetchController = null;
+
+    function showToast(msg) {
+      document.getElementById("toastMessage").textContent = msg;
+      document.getElementById("toastBanner").classList.add("visible");
+    }
+
+    document.getElementById("btnCloseToast").addEventListener("click", () => {
+      document.getElementById("toastBanner").classList.remove("visible");
+    });
+
+    // Actualizar relleno degradado moderno de la barra de progreso
+    function updateScrubberFill(percent) {
+      const pct = Math.min(100, Math.max(0, percent));
+      seekBar.value = pct;
+      const mid = (pct * 0.55).toFixed(1);
+      seekBar.style.background = `linear-gradient(90deg, #a855f7 0%, #e879f9 ${mid}%, #38bdf8 ${pct.toFixed(1)}%, rgba(255, 255, 255, 0.16) ${pct.toFixed(1)}%)`;
+    }
+
+    seekBar.addEventListener("input", () => {
+      const pct = parseFloat(seekBar.value) || 0;
+      updateScrubberFill(pct);
+      if (!audioEl.duration || isNaN(audioEl.duration)) return;
+      audioEl.currentTime = (pct / 100) * audioEl.duration;
+      currentTimeEl.textContent = formatTime(audioEl.currentTime);
+    });
+
+    // Navegación entre vistas del panel derecho blanco
+    function switchView(viewName) {
+      document.querySelectorAll(".rail-btn[data-view]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.view === viewName);
+      });
+      document.querySelectorAll(".view-section").forEach((sec) => {
+        sec.classList.remove("active");
+      });
+
+      const titles = {
+        home: "Home",
+        eq: "EQ & Pro FX",
+        favorites: "Favoritos",
+        settings: "Ajustes OAuth"
+      };
+      document.getElementById("viewHeading").textContent = titles[viewName] || "Home";
+
+      const targetId = {
+        home: "viewHome",
+        eq: "viewEq",
+        favorites: "viewFavorites",
+        settings: "viewSettings"
+      }[viewName] || "viewHome";
+
+      document.getElementById(targetId).classList.add("active");
+    }
+
+    document.querySelectorAll(".rail-btn[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
+    });
+
+    document.getElementById("btnOpenEqFromBanner").addEventListener("click", () => switchView("eq"));
+    document.getElementById("btnGoEqLink").addEventListener("click", () => switchView("eq"));
+
+    // Persistencia Client ID
+    try {
+      clientIdInput.value = localStorage.getItem("gd_client_id") || DEFAULT_CLIENT_ID;
+      if (!localStorage.getItem("gd_client_id")) {
+        localStorage.setItem("gd_client_id", DEFAULT_CLIENT_ID);
+      }
+    } catch (_) {
+      clientIdInput.value = DEFAULT_CLIENT_ID;
+    }
+
+    document.getElementById("btnSaveCreds").addEventListener("click", () => {
+      const val = clientIdInput.value.trim() || DEFAULT_CLIENT_ID;
+      clientIdInput.value = val;
+      try {
+        localStorage.setItem("gd_client_id", val);
+      } catch (_) {}
+      setStatus("Client ID guardado");
+      showToast("Client ID guardado correctamente.");
+    });
+
+    // Canvas responsivo
+    function resizeCanvas() {
+      const rect = canvasWrapper.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(260, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(160, Math.floor(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    window.addEventListener("resize", resizeCanvas);
+    window.addEventListener("load", () => {
+      resizeCanvas();
+      drawSpectrum();
+    });
+
+    // --- Web Audio API Graph ---
+    let audioCtx = null;
+    let filters = [];
+    let xBassFilter = null;
+    let wideInput = null;
+    let wideDryGain = null;
+    let wideSideGain = null;
+    let wideOutput = null;
+    let reverbInput = null;
+    let reverbDryGain = null;
+    let reverbWetGain = null;
+    let convolverNode = null;
+    let reverbOutput = null;
+    let compInput = null;
+    let compNode = null;
+    let compBypassGain = null;
+    let compWetGain = null;
+    let compOutput = null;
+    let analyser = null;
+    let masterGain = null;
+    let sourceCreated = false;
+
+    const fxState = {
+      xBassEnabled: false,
+      xBassGain: 6,
+      xBassFreq: 95,
+      xWideEnabled: false,
+      xWideAmount: 0.5,
+      reverbEnabled: false,
+      reverbMix: 0.25,
+      reverbDecay: 1.8,
+      compEnabled: false,
+      compThresh: -18,
+      compRatio: 4
+    };
+
+    function createImpulseResponse(context, durationSeconds, decayRate) {
+      const rate = context.sampleRate;
+      const length = Math.max(1, Math.floor(rate * durationSeconds));
+      const impulse = context.createBuffer(2, length, rate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = impulse.getChannelData(ch);
+        for (let i = 0; i < length; i++) {
+          const env = Math.pow(1 - i / length, decayRate);
+          data[i] = (Math.random() * 2 - 1) * env;
+        }
+      }
+      return impulse;
+    }
+
+    function initAudioGraph() {
+      if (audioCtx) return;
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AudioContextClass();
+
+      if (!sourceCreated) {
+        const source = audioCtx.createMediaElementSource(audioEl);
+
+        let prevNode = source;
+        filters = FREQUENCIES.map((freq, idx) => {
+          const filter = audioCtx.createBiquadFilter();
+          filter.frequency.value = freq;
+          filter.Q.value = 1.25;
+          if (idx === 0) filter.type = "lowshelf";
+          else if (idx === FREQUENCIES.length - 1) filter.type = "highshelf";
+          else filter.type = "peaking";
+
+          prevNode.connect(filter);
+          prevNode = filter;
+          return filter;
+        });
+
+        xBassFilter = audioCtx.createBiquadFilter();
+        xBassFilter.type = "lowshelf";
+        xBassFilter.frequency.value = fxState.xBassFreq;
+        xBassFilter.gain.value = fxState.xBassEnabled ? fxState.xBassGain : 0;
+        prevNode.connect(xBassFilter);
+
+        wideInput = audioCtx.createGain();
+        wideOutput = audioCtx.createGain();
+        wideDryGain = audioCtx.createGain();
+        wideSideGain = audioCtx.createGain();
+
+        const splitter = audioCtx.createChannelSplitter(2);
+        const merger = audioCtx.createChannelMerger(2);
+        const invLeft = audioCtx.createGain();
+        const invRight = audioCtx.createGain();
+        invLeft.gain.value = -1;
+        invRight.gain.value = -1;
+
+        xBassFilter.connect(wideInput);
+        wideInput.connect(wideDryGain);
+        wideDryGain.gain.value = 1;
+        wideDryGain.connect(wideOutput);
+
+        wideInput.connect(splitter);
+        splitter.connect(merger, 0, 0);
+        splitter.connect(invRight, 1);
+        invRight.connect(merger, 0, 1);
+
+        splitter.connect(merger, 1, 1);
+        splitter.connect(invLeft, 0);
+        invLeft.connect(merger, 0, 0);
+
+        merger.connect(wideSideGain);
+        wideSideGain.gain.value = fxState.xWideEnabled ? fxState.xWideAmount * 0.7 : 0;
+        wideSideGain.connect(wideOutput);
+
+        reverbInput = audioCtx.createGain();
+        reverbOutput = audioCtx.createGain();
+        reverbDryGain = audioCtx.createGain();
+        reverbWetGain = audioCtx.createGain();
+        convolverNode = audioCtx.createConvolver();
+        convolverNode.buffer = createImpulseResponse(audioCtx, fxState.reverbDecay, 2.5);
+
+        wideOutput.connect(reverbInput);
+        reverbInput.connect(reverbDryGain);
+        reverbDryGain.gain.value = 1;
+        reverbDryGain.connect(reverbOutput);
+
+        reverbInput.connect(convolverNode);
+        convolverNode.connect(reverbWetGain);
+        reverbWetGain.gain.value = fxState.reverbEnabled ? fxState.reverbMix : 0;
+        reverbWetGain.connect(reverbOutput);
+
+        compInput = audioCtx.createGain();
+        compOutput = audioCtx.createGain();
+        compBypassGain = audioCtx.createGain();
+        compWetGain = audioCtx.createGain();
+        compNode = audioCtx.createDynamicsCompressor();
+        compNode.threshold.value = fxState.compThresh;
+        compNode.ratio.value = fxState.compRatio;
+        compNode.attack.value = 0.01;
+        compNode.release.value = 0.2;
+
+        reverbOutput.connect(compInput);
+        compInput.connect(compBypassGain);
+        compBypassGain.gain.value = fxState.compEnabled ? 0 : 1;
+        compBypassGain.connect(compOutput);
+
+        compInput.connect(compNode);
+        compNode.connect(compWetGain);
+        compWetGain.gain.value = fxState.compEnabled ? 1 : 0;
+        compWetGain.connect(compOutput);
+
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = parseFloat(volumeSlider.value);
+
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.82;
+
+        compOutput.connect(masterGain);
+        masterGain.connect(analyser);
+        analyser.connect(audioCtx.destination);
+        sourceCreated = true;
+      }
+    }
+
+    function syncFxNodes() {
+      if (!audioCtx) return;
+      if (xBassFilter) {
+        xBassFilter.frequency.value = fxState.xBassFreq;
+        xBassFilter.gain.value = fxState.xBassEnabled ? fxState.xBassGain : 0;
+      }
+      if (wideSideGain) {
+        wideSideGain.gain.value = fxState.xWideEnabled ? fxState.xWideAmount * 0.7 : 0;
+      }
+      if (reverbWetGain) {
+        reverbWetGain.gain.value = fxState.reverbEnabled ? fxState.reverbMix : 0;
+      }
+      if (convolverNode) {
+        convolverNode.buffer = createImpulseResponse(audioCtx, fxState.reverbDecay, 2.5);
+      }
+      if (compNode) {
+        compNode.threshold.value = fxState.compThresh;
+        compNode.ratio.value = fxState.compRatio;
+      }
+      if (compBypassGain && compWetGain) {
+        compBypassGain.gain.value = fxState.compEnabled ? 0 : 1;
+        compWetGain.gain.value = fxState.compEnabled ? 1 : 0;
+      }
+    }
+
+    // Construir EQ de 10 bandas
+    const eqContainer = document.getElementById("eqBandsContainer");
+    const bandSliders = [];
+    const bandLabels = [];
+
+    FREQUENCIES.forEach((freq, i) => {
+      const col = document.createElement("div");
+      col.className = "eq-col";
+
+      const dbSpan = document.createElement("span");
+      dbSpan.className = "db-val";
+      dbSpan.textContent = "0dB";
+
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.min = "-12";
+      slider.max = "12";
+      slider.step = "0.5";
+      slider.value = "0";
+
+      const hzSpan = document.createElement("span");
+      hzSpan.className = "eq-hz";
+      hzSpan.textContent = freq >= 1000 ? `${freq / 1000}k` : `${freq}`;
+
+      slider.addEventListener("input", () => {
+        initAudioGraph();
+        const val = parseFloat(slider.value);
+        dbSpan.textContent = `${val > 0 ? "+" : ""}${val}dB`;
+        if (filters[i]) filters[i].gain.value = val;
+        activePresetBadge.textContent = "EQ: Manual";
+      });
+
+      col.append(dbSpan, slider, hzSpan);
+      eqContainer.appendChild(col);
+      bandSliders.push(slider);
+      bandLabels.push(dbSpan);
+    });
+
+    function applyEqValues(values) {
+      values.forEach((val, i) => {
+        bandSliders[i].value = val;
+        bandLabels[i].textContent = `${val > 0 ? "+" : ""}${val}dB`;
+        if (filters[i]) filters[i].gain.value = val;
+      });
+    }
+
+    document.getElementById("presetSelect").addEventListener("change", (e) => {
+      initAudioGraph();
+      const key = e.target.value;
+      applyEqValues(PRESETS[key] || PRESETS.flat);
+      const labelText = e.target.options[e.target.selectedIndex].text.replace(/^.*:\s*/, "");
+      activePresetBadge.textContent = `EQ: ${labelText}`;
+      setStatus(`EQ: ${labelText}`);
+    });
+
+    document.getElementById("btnResetEq").addEventListener("click", () => {
+      document.getElementById("presetSelect").value = "flat";
+      applyEqValues(PRESETS.flat);
+      activePresetBadge.textContent = "EQ: Flat";
+      setStatus("EQ Plano");
+    });
+
+    // FX Controls
+    const toggleXBassBtn = document.getElementById("toggleXBass");
+    toggleXBassBtn.addEventListener("click", () => {
+      initAudioGraph();
+      fxState.xBassEnabled = !fxState.xBassEnabled;
+      toggleXBassBtn.textContent = fxState.xBassEnabled ? "ON" : "OFF";
+      toggleXBassBtn.classList.toggle("on", fxState.xBassEnabled);
+      syncFxNodes();
+    });
+
+    document.getElementById("sliderXBassGain").addEventListener("input", (e) => {
+      fxState.xBassGain = parseFloat(e.target.value);
+      document.getElementById("valXBassGain").textContent = `+${fxState.xBassGain.toFixed(1)} dB`;
+      syncFxNodes();
+    });
+
+    document.getElementById("sliderXBassFreq").addEventListener("input", (e) => {
+      fxState.xBassFreq = parseInt(e.target.value, 10);
+      document.getElementById("valXBassFreq").textContent = `${fxState.xBassFreq} Hz`;
+      syncFxNodes();
+    });
+
+    const toggleXWideBtn = document.getElementById("toggleXWide");
+    toggleXWideBtn.addEventListener("click", () => {
+      initAudioGraph();
+      fxState.xWideEnabled = !fxState.xWideEnabled;
+      toggleXWideBtn.textContent = fxState.xWideEnabled ? "ON" : "OFF";
+      toggleXWideBtn.classList.toggle("on", fxState.xWideEnabled);
+      syncFxNodes();
+    });
+
+    document.getElementById("sliderXWide").addEventListener("input", (e) => {
+      const pct = parseInt(e.target.value, 10);
+      fxState.xWideAmount = pct / 100;
+      document.getElementById("valXWide").textContent = `${pct}%`;
+      syncFxNodes();
+    });
+
+    const toggleReverbBtn = document.getElementById("toggleReverb");
+    toggleReverbBtn.addEventListener("click", () => {
+      initAudioGraph();
+      fxState.reverbEnabled = !fxState.reverbEnabled;
+      toggleReverbBtn.textContent = fxState.reverbEnabled ? "ON" : "OFF";
+      toggleReverbBtn.classList.toggle("on", fxState.reverbEnabled);
+      syncFxNodes();
+    });
+
+    document.getElementById("sliderReverbMix").addEventListener("input", (e) => {
+      const pct = parseInt(e.target.value, 10);
+      fxState.reverbMix = pct / 100;
+      document.getElementById("valReverbMix").textContent = `${pct}%`;
+      syncFxNodes();
+    });
+
+    document.getElementById("sliderReverbDecay").addEventListener("input", (e) => {
+      fxState.reverbDecay = parseFloat(e.target.value);
+      document.getElementById("valReverbDecay").textContent = `${fxState.reverbDecay.toFixed(1)} s`;
+      syncFxNodes();
+    });
+
+    const toggleCompBtn = document.getElementById("toggleComp");
+    toggleCompBtn.addEventListener("click", () => {
+      initAudioGraph();
+      fxState.compEnabled = !fxState.compEnabled;
+      toggleCompBtn.textContent = fxState.compEnabled ? "ON" : "OFF";
+      toggleCompBtn.classList.toggle("on", fxState.compEnabled);
+      syncFxNodes();
+    });
+
+    document.getElementById("sliderCompThresh").addEventListener("input", (e) => {
+      fxState.compThresh = parseFloat(e.target.value);
+      document.getElementById("valCompThresh").textContent = `${fxState.compThresh} dB`;
+      syncFxNodes();
+    });
+
+    document.getElementById("sliderCompRatio").addEventListener("input", (e) => {
+      fxState.compRatio = parseFloat(e.target.value);
+      document.getElementById("valCompRatio").textContent = `${fxState.compRatio.toFixed(1)}:1`;
+      syncFxNodes();
+    });
+
+    const sliderSpeed = document.getElementById("sliderSpeed");
+    const btnResetSpeed = document.getElementById("btnResetSpeed");
+
+    function setPlaybackSpeed(rate) {
+      const clamped = Math.min(1.5, Math.max(0.5, rate));
+      audioEl.playbackRate = clamped;
+      sliderSpeed.value = clamped;
+      document.getElementById("valSpeed").textContent = `${clamped.toFixed(2)}x`;
+      btnResetSpeed.textContent = `${clamped.toFixed(2)}x`;
+    }
+
+    sliderSpeed.addEventListener("input", () => setPlaybackSpeed(parseFloat(sliderSpeed.value)));
+    btnResetSpeed.addEventListener("click", () => setPlaybackSpeed(1.0));
+
+    document.getElementById("btnResetAllFx").addEventListener("click", () => {
+      fxState.xBassEnabled = false;
+      fxState.xBassGain = 6;
+      fxState.xBassFreq = 95;
+      fxState.xWideEnabled = false;
+      fxState.xWideAmount = 0.5;
+      fxState.reverbEnabled = false;
+      fxState.reverbMix = 0.25;
+      fxState.reverbDecay = 1.8;
+      fxState.compEnabled = false;
+      fxState.compThresh = -18;
+      fxState.compRatio = 4;
+
+      toggleXBassBtn.textContent = "OFF";
+      toggleXBassBtn.classList.remove("on");
+      document.getElementById("sliderXBassGain").value = 6;
+      document.getElementById("sliderXBassFreq").value = 95;
+      document.getElementById("valXBassGain").textContent = "+6.0 dB";
+      document.getElementById("valXBassFreq").textContent = "95 Hz";
+
+      toggleXWideBtn.textContent = "OFF";
+      toggleXWideBtn.classList.remove("on");
+      document.getElementById("sliderXWide").value = 50;
+      document.getElementById("valXWide").textContent = "50%";
+
+      toggleReverbBtn.textContent = "OFF";
+      toggleReverbBtn.classList.remove("on");
+      document.getElementById("sliderReverbMix").value = 25;
+      document.getElementById("sliderReverbDecay").value = 1.8;
+      document.getElementById("valReverbMix").textContent = "25%";
+      document.getElementById("valReverbDecay").textContent = "1.8 s";
+
+      toggleCompBtn.textContent = "OFF";
+      toggleCompBtn.classList.remove("on");
+      document.getElementById("sliderCompThresh").value = -18;
+      document.getElementById("sliderCompRatio").value = 4;
+      document.getElementById("valCompThresh").textContent = "-18 dB";
+      document.getElementById("valCompRatio").textContent = "4.0:1";
+
+      setPlaybackSpeed(1.0);
+      syncFxNodes();
+    });
+
+    // Visualizador orgánico moderno: anillo radial de energía + ondas aurora fluidas
+    let vizPhase = 0;
+    let smoothBass = 0;
+    let smoothHigh = 0;
+
+    function drawSpectrum() {
+      requestAnimationFrame(drawSpectrum);
+      const w = canvasWrapper.clientWidth || 320;
+      const h = canvasWrapper.clientHeight || 215;
+      ctx.clearRect(0, 0, w, h);
+
+      const cx = w / 2;
+      const cy = h / 2 - 4;
+      vizPhase += 0.025;
+
+      let bassEnergy = 0;
+      let midEnergy = 0;
+      let highEnergy = 0;
+      let freqData = null;
+
+      if (analyser) {
+        const bufferLength = analyser.frequencyBinCount;
+        freqData = new Uint8Array(bufferLength);
+        analyser.getByteFrequencyData(freqData);
+
+        // Calcular energía por rango de frecuencia
+        let bSum = 0;
+        let mSum = 0;
+        let hSum = 0;
+        for (let i = 0; i < 8; i++) bSum += freqData[i];
+        for (let i = 8; i < 36; i++) mSum += freqData[i];
+        for (let i = 36; i < 80; i++) hSum += freqData[i];
+
+        bassEnergy = bSum / (8 * 255);
+        midEnergy = mSum / (28 * 255);
+        highEnergy = hSum / (44 * 255);
+      }
+
+      // Suavizado para evitar saltos bruscos
+      smoothBass += (bassEnergy - smoothBass) * 0.18;
+      smoothHigh += (highEnergy - smoothHigh) * 0.22;
+
+      const baseRadius = Math.min(w, h) * 0.22;
+      const pulseRadius = baseRadius + smoothBass * 26;
+
+      // Resplandor ambiental de fondo que respira con los subgraves
+      const ambientGlow = ctx.createRadialGradient(cx, cy, 6, cx, cy, pulseRadius * 2.1);
+      ambientGlow.addColorStop(0, `rgba(232, 121, 249, ${0.28 + smoothBass * 0.35})`);
+      ambientGlow.addColorStop(0.5, `rgba(192, 132, 252, ${0.14 + midEnergy * 0.2})`);
+      ambientGlow.addColorStop(1, "rgba(56, 189, 248, 0)");
+      ctx.fillStyle = ambientGlow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, pulseRadius * 2.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Ondas fluidas estilo aurora en capas
+      const waveConfigs = [
+        { amp: 14 + smoothBass * 28, freq: 0.018, speed: 1.1, color: "rgba(192, 132, 252, 0.42)", width: 2.2, yOff: 12 },
+        { amp: 11 + midEnergy * 24,  freq: 0.024, speed: -1.4, color: "rgba(232, 121, 249, 0.48)", width: 2.0, yOff: 16 },
+        { amp: 9 + smoothHigh * 22,  freq: 0.032, speed: 1.8, color: "rgba(56, 189, 248, 0.45)", width: 1.8, yOff: 20 }
+      ];
+
+      waveConfigs.forEach((wc) => {
+        ctx.save();
+        ctx.beginPath();
+        const baseY = h * 0.68 + wc.yOff;
+        for (let x = 0; x <= w; x += 4) {
+          const normX = x / w;
+          const envelope = Math.sin(normX * Math.PI);
+          const y = baseY + Math.sin(x * wc.freq + vizPhase * wc.speed) * wc.amp * envelope;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = wc.color;
+        ctx.lineWidth = wc.width;
+        ctx.shadowColor = wc.color;
+        ctx.shadowBlur = 10;
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      // Anillo radial orgánico deformado por el espectro en tiempo real
+      const points = 72;
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i <= points; i++) {
+        const angle = (i / points) * Math.PI * 2;
+        const binIdx = freqData ? Math.floor(((i % points) / points) * 64) : 0;
+        const binVal = freqData ? freqData[binIdx] / 255 : 0;
+        const organicWave = Math.sin(angle * 4 + vizPhase * 1.6) * (3 + smoothHigh * 7);
+        const r = pulseRadius + binVal * 22 + organicWave;
+
+        const px = cx + Math.cos(angle) * r;
+        const py = cy + Math.sin(angle) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+
+      const ringGrad = ctx.createLinearGradient(cx - pulseRadius, cy - pulseRadius, cx + pulseRadius, cy + pulseRadius);
+      ringGrad.addColorStop(0, "#c084fc");
+      ringGrad.addColorStop(0.5, "#e879f9");
+      ringGrad.addColorStop(1, "#38bdf8");
+
+      ctx.strokeStyle = ringGrad;
+      ctx.lineWidth = 2.8;
+      ctx.shadowColor = "rgba(232, 121, 249, 0.65)";
+      ctx.shadowBlur = 14;
+      ctx.stroke();
+
+      // Núcleo interior translúcido
+      const coreGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, pulseRadius * 0.88);
+      coreGrad.addColorStop(0, "rgba(56, 189, 248, 0.25)");
+      coreGrad.addColorStop(0.7, "rgba(192, 132, 252, 0.14)");
+      coreGrad.addColorStop(1, "rgba(27, 24, 41, 0.05)");
+      ctx.fillStyle = coreGrad;
+      ctx.fill();
+      ctx.restore();
+
+      if (!analyser) {
+        ctx.fillStyle = "rgba(233, 213, 255, 0.72)";
+        ctx.font = "600 12px Inter, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Listo para reproducir", cx, h - 14);
+      }
+    }
+
+    // --- Google Drive OAuth ---
+    function triggerGoogleDriveLogin() {
+      if (window.location.protocol === "file:") {
+        showToast("Abriste el archivo con doble clic (file://). Para conectar Google Drive ábrelo desde http://localhost:5500, o usa 'Cargar Carpeta' para tu música local.");
+        return;
+      }
+
+      const clientId = clientIdInput.value.trim() || DEFAULT_CLIENT_ID;
+      if (!window.google || !google.accounts || !google.accounts.oauth2) {
+        showToast("Cargando servicios de Google... intenta de nuevo en 1 segundo.");
+        return;
+      }
+
+      const tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: "https://www.googleapis.com/auth/drive.readonly",
+        callback: async (tokenResponse) => {
+          if (tokenResponse.error) {
+            setStatus("Error OAuth");
+            showToast(`No se pudo iniciar sesión en Google (${tokenResponse.error}).`);
+            return;
+          }
+          driveAccessToken = tokenResponse.access_token;
+          setStatus("Drive Conectado");
+          await fetchDriveAudioFiles();
+        }
+      });
+
+      tokenClient.requestAccessToken({ prompt: "consent" });
+    }
+
+    document.getElementById("btnLoginDrive").addEventListener("click", triggerGoogleDriveLogin);
+    document.getElementById("railDriveBtn").addEventListener("click", triggerGoogleDriveLogin);
+    document.getElementById("btnTestDriveFromSettings").addEventListener("click", triggerGoogleDriveLogin);
+
+    async function fetchDriveAudioFiles() {
+      setStatus("Buscando audio...");
+      try {
+        let allFiles = [];
+        let pageToken = "";
+        const q = encodeURIComponent("mimeType contains 'audio/' and trashed = false");
+        const fields = encodeURIComponent("nextPageToken, files(id, name, mimeType, size)");
+
+        do {
+          const url = `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=100&fields=${fields}${
+            pageToken ? `&pageToken=${pageToken}` : ""
+          }`;
+          const res = await fetch(url, {
+            headers: { Authorization: `Bearer ${driveAccessToken}` }
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          allFiles = allFiles.concat(data.files || []);
+          pageToken = data.nextPageToken || "";
+        } while (pageToken);
+
+        tracks = allFiles.map((f, idx) => ({
+          uid: `drive_${f.id}`,
+          source: "drive",
+          id: f.id,
+          name: f.name.replace(/\.[^/.]+$/, ""),
+          ext: (f.name.split(".").pop() || "AUDIO").toUpperCase(),
+          meta: f.size ? `${(f.size / (1024 * 1024)).toFixed(1)} MB` : "Drive",
+          grad: THUMB_GRADIENTS[idx % THUMB_GRADIENTS.length]
+        }));
+
+        rebuildShuffleQueue();
+        renderAllLists();
+        setStatus(`${tracks.length} en Drive`);
+        if (tracks.length > 0) {
+          loadTrack(0, false);
+        } else {
+          showToast("No se encontraron archivos de audio en tu Google Drive.");
+        }
+      } catch (err) {
+        console.error(err);
+        setStatus("Error Drive");
+        showToast("Error al leer los archivos de Google Drive.");
+      }
+    }
+
+    // --- Carga de Carpeta o Archivos Locales ---
+    function handleLocalFiles(fileList) {
+      const files = Array.from(fileList || []).filter(
+        (f) => f.type.startsWith("audio/") || /\.(mp3|wav|flac|ogg|m4a|aac|opus)$/i.test(f.name)
+      );
+      if (!files.length) {
+        showToast("No se encontraron archivos de audio en la carpeta seleccionada.");
+        return;
+      }
+
+      tracks = files.map((file, idx) => ({
+        uid: `local_${idx}_${file.name}`,
+        source: "local",
+        file,
+        name: file.name.replace(/\.[^/.]+$/, ""),
+        ext: (file.name.split(".").pop() || "AUDIO").toUpperCase(),
+        meta: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
+        grad: THUMB_GRADIENTS[idx % THUMB_GRADIENTS.length]
+      }));
+
+      rebuildShuffleQueue();
+      switchView("home");
+      renderAllLists();
+      setStatus(`${tracks.length} locales`);
+      loadTrack(0, true);
+    }
+
+    document.getElementById("folderInput").addEventListener("change", (e) => handleLocalFiles(e.target.files));
+    document.getElementById("folderInputTop").addEventListener("change", (e) => handleLocalFiles(e.target.files));
+    document.getElementById("filesInput").addEventListener("change", (e) => handleLocalFiles(e.target.files));
+
+    // --- Cola Aleatoria (Shuffle sin repeticiones ni bloqueos) ---
+    function rebuildShuffleQueue() {
+      const indices = tracks.map((_, i) => i).filter((i) => i !== currentIndex);
+      for (let i = indices.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [indices[i], indices[j]] = [indices[j], indices[i]];
+      }
+      shuffleQueue = indices;
+    }
+
+    function peekUpcomingIndices(count = 2) {
+      if (!tracks.length) return [];
+      if (isShuffle) {
+        if (shuffleQueue.length === 0 && tracks.length > 1) {
+          rebuildShuffleQueue();
+        }
+        return shuffleQueue.slice(0, count);
+      }
+      const res = [];
+      for (let step = 1; step <= Math.min(count, tracks.length); step++) {
+        res.push(currentIndex === -1 ? step - 1 : (currentIndex + step) % tracks.length);
+      }
+      return res;
+    }
+
+    // --- Reproducción ---
+    function setPlayButtonState(playing) {
+      document.getElementById("iconPlay").style.display = playing ? "none" : "block";
+      document.getElementById("iconPause").style.display = playing ? "block" : "none";
+    }
+
+    async function loadTrack(index, autoPlay = true) {
+      if (index < 0 || index >= tracks.length) return;
+
+      // Incrementar ID de carga y cancelar cualquier descarga previa de Drive en curso
+      const requestId = ++loadRequestId;
+      if (activeFetchController) {
+        activeFetchController.abort();
+        activeFetchController = null;
+      }
+
+      // Pausar pista anterior y limpiar barra de progreso de inmediato
+      audioEl.pause();
+      setPlayButtonState(false);
+      updateScrubberFill(0);
+      currentTimeEl.textContent = "0:00";
+      durationTimeEl.textContent = "0:00";
+
+      currentIndex = index;
+      if (isShuffle) {
+        shuffleQueue = shuffleQueue.filter((i) => i !== currentIndex);
+        if (shuffleQueue.length === 0 && tracks.length > 1) {
+          rebuildShuffleQueue();
+        }
+      }
+
+      const track = tracks[index];
+
+      // Actualizar título, origen, fila activa y tarjetas Next composition al instante
+      currentTrackTitle.textContent = track.name;
+      trackSourceLabel.textContent = track.source === "drive" ? `Google Drive · ${track.ext}` : `Archivo Local · ${track.ext}`;
+      setStatus("Cargando...");
+      renderAllLists();
+
+      initAudioGraph();
+      if (audioCtx && audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+      if (requestId !== loadRequestId) return;
+
+      if (currentObjectUrl) {
+        URL.revokeObjectURL(currentObjectUrl);
+        currentObjectUrl = null;
+      }
+
+      try {
+        if (track.source === "local") {
+          currentObjectUrl = URL.createObjectURL(track.file);
+          audioEl.src = currentObjectUrl;
+        } else if (track.source === "drive") {
+          const controller = new AbortController();
+          activeFetchController = controller;
+          const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, {
+            headers: { Authorization: `Bearer ${driveAccessToken}` },
+            signal: controller.signal
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          if (requestId !== loadRequestId) return;
+          currentObjectUrl = URL.createObjectURL(blob);
+          audioEl.src = currentObjectUrl;
+        }
+
+        if (requestId !== loadRequestId) return;
+        audioEl.playbackRate = parseFloat(sliderSpeed.value) || 1.0;
+
+        if (autoPlay) {
+          await audioEl.play();
+          if (requestId !== loadRequestId) return;
+          setPlayButtonState(true);
+          setStatus("Reproduciendo");
+        } else {
+          setPlayButtonState(false);
+          setStatus("Lista");
+        }
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        if (requestId !== loadRequestId) return;
+        console.error(err);
+        setPlayButtonState(false);
+        setStatus("Error audio");
+        showToast(`No se pudo reproducir "${track.name}".`);
+      }
+    }
+
+    document.getElementById("btnPlayPause").addEventListener("click", async () => {
+      if (currentIndex === -1 && tracks.length > 0) {
+        return loadTrack(0, true);
+      }
+      if (!audioEl.src) {
+        showToast("Carga primero una carpeta de música o conecta Google Drive.");
+        return;
+      }
+
+      initAudioGraph();
+      if (audioCtx && audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+
+      if (audioEl.paused) {
+        await audioEl.play();
+        setPlayButtonState(true);
+        setStatus("Reproduciendo");
+      } else {
+        audioEl.pause();
+        setPlayButtonState(false);
+        setStatus("Pausado");
+      }
+    });
+
+    function getNextIndex(step = 1) {
+      if (!tracks.length) return -1;
+      if (isShuffle) {
+        if (tracks.length === 1) return 0;
+        if (shuffleQueue.length === 0) {
+          rebuildShuffleQueue();
+        }
+        return shuffleQueue[0];
+      }
+      return (currentIndex + step + tracks.length) % tracks.length;
+    }
+
+    document.getElementById("btnNext").addEventListener("click", () => loadTrack(getNextIndex(1), true));
+    document.getElementById("btnPrev").addEventListener("click", () => loadTrack(getNextIndex(-1), true));
+
+    document.getElementById("btnShuffle").addEventListener("click", (e) => {
+      isShuffle = !isShuffle;
+      e.currentTarget.classList.toggle("is-on", isShuffle);
+      if (isShuffle) {
+        rebuildShuffleQueue();
+        setStatus("Aleatorio: ON");
+        renderNextCards();
+        if (tracks.length > 1) {
+          loadTrack(getNextIndex(1), true);
+        }
+      } else {
+        setStatus("Aleatorio: OFF");
+        renderNextCards();
+      }
+    });
+
+    document.getElementById("btnRepeat").addEventListener("click", (e) => {
+      isRepeat = !isRepeat;
+      e.currentTarget.classList.toggle("is-on", isRepeat);
+      setStatus(isRepeat ? "Repetir: ON" : "Repetir: OFF");
+    });
+
+    audioEl.addEventListener("ended", () => {
+      if (isRepeat) {
+        audioEl.currentTime = 0;
+        audioEl.play();
+      } else {
+        loadTrack(getNextIndex(1), true);
+      }
+    });
+
+    volumeSlider.addEventListener("input", () => {
+      const v = parseFloat(volumeSlider.value);
+      audioEl.volume = v;
+      if (masterGain) masterGain.gain.value = v;
+      volPctLabel.textContent = `${Math.round(v * 100)}%`;
+    });
+
+    audioEl.addEventListener("timeupdate", () => {
+      if (!audioEl.duration || isNaN(audioEl.duration)) return;
+      const pct = (audioEl.currentTime / audioEl.duration) * 100;
+      updateScrubberFill(pct);
+      currentTimeEl.textContent = formatTime(audioEl.currentTime);
+      durationTimeEl.textContent = formatTime(audioEl.duration);
+    });
+
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${m}:${s < 10 ? "0" : ""}${s}`;
+    }
+
+    // --- Renderizado de Next Composition, Biblioteca y Favoritos ---
+    function renderNextCards() {
+      if (!tracks.length) return;
+      nextCardsContainer.innerHTML = "";
+
+      const candidates = peekUpcomingIndices(2);
+
+      candidates.forEach((idx, cardPos) => {
+        const t = tracks[idx];
+        const card = document.createElement("div");
+        card.className = "next-card";
+        if (cardPos === 1) {
+          card.style.background = "linear-gradient(135deg, #6d28d9, #be185d 65%, #0284c7)";
+        }
+
+        const overlay = document.createElement("div");
+        overlay.className = "next-card-overlay";
+
+        const info = document.createElement("div");
+        info.className = "next-card-info";
+
+        const title = document.createElement("div");
+        title.className = "next-card-title";
+        title.textContent = t.name;
+
+        const sub = document.createElement("div");
+        sub.className = "next-card-sub";
+        sub.textContent = `${t.ext} · ${t.meta}`;
+
+        info.append(title, sub);
+
+        const playBtn = document.createElement("button");
+        playBtn.type = "button";
+        playBtn.className = "mini-play";
+        playBtn.textContent = "▶";
+
+        overlay.append(info, playBtn);
+        card.appendChild(overlay);
+        card.addEventListener("click", () => loadTrack(idx, true));
+        nextCardsContainer.appendChild(card);
+      });
+    }
+
+    function createTrackRowElement(t, idx, displayNumber) {
+      const row = document.createElement("div");
+      row.className = "track-row" + (idx === currentIndex ? " active" : "");
+
+      const numSpan = document.createElement("span");
+      numSpan.className = "track-num";
+      numSpan.textContent = String(displayNumber).padStart(2, "0");
+
+      const thumb = document.createElement("div");
+      thumb.className = "track-thumb";
+      thumb.style.background = t.grad;
+      thumb.textContent = t.ext.slice(0, 3);
+
+      const mainInfo = document.createElement("div");
+      mainInfo.className = "track-main-info";
+
+      const titleDiv = document.createElement("div");
+      titleDiv.className = "track-row-title";
+      titleDiv.textContent = t.name;
+
+      const subDiv = document.createElement("div");
+      subDiv.className = "track-row-sub";
+      subDiv.textContent = t.source === "drive" ? "Google Drive" : "Carpeta Local";
+
+      mainInfo.append(titleDiv, subDiv);
+
+      const sizeCol = document.createElement("span");
+      sizeCol.className = "track-size-col";
+      sizeCol.textContent = t.meta;
+
+      const originCol = document.createElement("span");
+      originCol.className = "track-origin-col";
+      originCol.textContent = t.ext;
+
+      const favBtn = document.createElement("button");
+      favBtn.type = "button";
+      const isLoved = favorites.has(t.uid);
+      favBtn.className = "fav-btn" + (isLoved ? " loved" : "");
+      favBtn.title = "Favorito";
+      favBtn.innerHTML = isLoved ? "♥" : "♡";
+      favBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (favorites.has(t.uid)) favorites.delete(t.uid);
+        else favorites.add(t.uid);
+        renderAllLists();
+      });
+
+      row.append(numSpan, thumb, mainInfo, sizeCol, originCol, favBtn);
+      row.addEventListener("click", () => loadTrack(idx, true));
+      return row;
+    }
+
+    function renderAllLists() {
+      const query = searchInput.value.trim().toLowerCase();
+      trackCountEl.textContent = tracks.length;
+      renderNextCards();
+
+      // Lista principal
+      playlistEl.innerHTML = "";
+      if (!tracks.length) {
+        playlistEl.innerHTML = `
+          <div class="empty-library">
+            Tu biblioteca está vacía.<br />
+            Haz clic en <strong>Conectar Drive</strong> (bajo <code>http://localhost:5500</code>) o en <strong>Cargar Carpeta</strong> para importar tu música.
+          </div>`;
+      } else {
+        let count = 0;
+        tracks.forEach((t, idx) => {
+          if (query && !t.name.toLowerCase().includes(query)) return;
+          count++;
+          playlistEl.appendChild(createTrackRowElement(t, idx, count));
+        });
+        if (count === 0) {
+          playlistEl.innerHTML = `<div class="empty-library">No hay canciones que coincidan con "${searchInput.value}".</div>`;
+        }
+      }
+
+      // Lista de favoritos
+      favoritesListEl.innerHTML = "";
+      let favCount = 0;
+      tracks.forEach((t, idx) => {
+        if (!favorites.has(t.uid)) return;
+        favCount++;
+        favoritesListEl.appendChild(createTrackRowElement(t, idx, favCount));
+      });
+      if (favCount === 0) {
+        favoritesListEl.innerHTML = `<div class="empty-library">Aún no has marcado canciones con corazón.</div>`;
+      }
+    }
+
+    searchInput.addEventListener("input", renderAllLists);
+
+    function setStatus(msg) {
+      statusText.textContent = msg;
+    }
+  </script>
+</body>
+</html>
